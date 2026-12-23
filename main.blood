@@ -6,6 +6,8 @@ namespace app
 
 @derive(Eq) pub enum UiState { Idle, Loading, Running { containers: Vec<Container> }, Error { msg: str } }
 
+@derive(Eq) pub enum ViewMode { None, Logs { id: str, text: str }, Inspect { id: str, text: str } }
+
 pub struct AppState {
     state: UiState = UiState.Idle
     selected: str = ""
@@ -14,9 +16,10 @@ pub struct AppState {
     working: str = ""
     last_action: str = ""
     confirm_remove: str = ""
+    view_mode: ViewMode = ViewMode.None
 }
 
-@derive(Eq) pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, StartMachine, RunSample }
+@derive(Eq) pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample }
 
 const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark
 
@@ -43,6 +46,14 @@ fn dummy_containers() -> Vec<Container> {
     let empty_ports: Vec<Port> = Vec.new()
     containers.push(Container { Id: "jkl012mno345", Names: names4, Image: "docker.io/library/alpine:latest", State: "created", Status: "Created", Ports: empty_ports })
     containers
+}
+
+fn dummy_logs(name: str) -> str {
+    "2026-12-23T10:00:00Z INFO  ${name}: starting up\n2026-12-23T10:00:01Z INFO  ${name}: listening on port 80\n2026-12-23T10:00:02Z DEBUG ${name}: connection from 127.0.0.1\n2026-12-23T10:00:03Z INFO  ${name}: request GET / -> 200\n2026-12-23T10:00:04Z WARN  ${name}: slow query 120ms\n2026-12-23T10:00:05Z INFO  ${name}: request GET /health -> 200\n2026-12-23T10:00:06Z INFO  ${name}: shutting down gracefully"
+}
+
+fn dummy_inspect(name: str, id: str, image: str, ports: str) -> str {
+    "Name: ${name}\nId: ${id}\nImage: ${image}\nState: running\nPorts: ${ports}\nMounts: /data -> /var/lib/data\nEnv: PATH=/usr/bin, HOME=/root\nNetwork: podman (bridge)\nCreated: 2026-12-23T08:00:00Z"
 }
 
 fn state_badge_tone(state: str) -> ui.kit.BadgeTone {
@@ -155,6 +166,10 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                                     }
                                     if c.State == "running" {
                                         v.button("stop_${c.Id}", "Stop", Msg.Stop { id: c.Id.clone() })
+                                        v.button("restart_${c.Id}", "Restart", Msg.Restart { id: c.Id.clone() })
+                                    }
+                                    if c.State != "running" && c.State != "created" {
+                                        v.button("restart_${c.Id}", "Restart", Msg.Restart { id: c.Id.clone() })
                                     }
                                     if is_confirming {
                                         v.button("confirm_${c.Id}", "Confirm remove", Msg.ConfirmRemove { id: c.Id.clone() })
@@ -163,6 +178,8 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                                         v.button("remove_${c.Id}", "Remove", Msg.Remove { id: c.Id.clone() })
                                     }
                                     v.button("details_${c.Id}", "Details", Msg.Select { id: c.Id.clone() })
+                                    v.button("logs_${c.Id}", "Logs", Msg.ViewLogs { id: c.Id.clone() })
+                                    v.button("inspect_${c.Id}", "Inspect", Msg.Inspect { id: c.Id.clone() })
                                 }
                                 // Details panel (progressive disclosure)
                                 if is_selected {
@@ -178,6 +195,36 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                             }
                         }
                     }
+                }
+                // Modeless logs panel
+                match s.view_mode {
+                    ViewMode.Logs { id, text } => {
+                        ui.kit.card_toned(mut v, "logs_panel", .Elevated, THEME) { mut v =>
+                            v.row("logs_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                v.label("Logs: ${id}")
+                                v.button("close_logs", "Close", Msg.CloseView)
+                            }
+                            ui.kit.divider_h(mut v, "logs_div", THEME)
+                            let log_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
+                            for line in text.split("\n") {
+                                v.text("logline", line, log_st)
+                            }
+                        }
+                    }
+                    ViewMode.Inspect { id, text } => {
+                        ui.kit.card_toned(mut v, "inspect_panel", .Elevated, THEME) { mut v =>
+                            v.row("inspect_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                v.label("Inspect: ${id}")
+                                v.button("close_inspect", "Close", Msg.CloseView)
+                            }
+                            ui.kit.divider_h(mut v, "inspect_div", THEME)
+                            let ins_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
+                            for line in text.split("\n") {
+                                v.text("inspline", line, ins_st)
+                            }
+                        }
+                    }
+                    ViewMode.None => {}
                 }
             }
         }
@@ -198,9 +245,11 @@ fn do_action(mut s: AppState, id: str, verb: str) {
                     let cstatus = c.Status.clone()
                     let new_state = if verb == "start" { "running" }
                         else if verb == "stop" { "exited" }
+                        else if verb == "restart" { "running" }
                         else { cstate }
                     let new_status = if verb == "start" { "Up 1 second" }
                         else if verb == "stop" { "Exited (0) just now" }
+                        else if verb == "restart" { "Up 1 second" }
                         else { cstatus }
                     let cid = c.Id.clone()
                     let cnames = c.Names.clone()
@@ -218,6 +267,7 @@ fn do_action(mut s: AppState, id: str, verb: str) {
     s.working = ""
     if verb == "start" { s.last_action = "started" }
     else if verb == "stop" { s.last_action = "stopped" }
+    else if verb == "restart" { s.last_action = "restarted" }
     else if verb == "rm" { s.last_action = "removed" }
     s.last_updated = "refreshed"
 }
@@ -226,6 +276,7 @@ fn refresh(mut s: AppState) {
     s.state = UiState.Loading
     s.action_error = ""
     s.last_action = ""
+    s.view_mode = ViewMode.None
     // Dummy data: simulate loading then populate
     s.state = UiState.Running { containers: dummy_containers() }
     s.last_updated = "refreshed"
@@ -243,6 +294,7 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         }
         Msg.Start { id } => do_action(mut s, id, "start")
         Msg.Stop { id } => do_action(mut s, id, "stop")
+        Msg.Restart { id } => do_action(mut s, id, "restart")
         Msg.Remove { id } => {
             s.confirm_remove = id
         }
@@ -266,6 +318,44 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         }
         Msg.CancelRemove => {
             s.confirm_remove = ""
+        }
+        Msg.ViewLogs { id } => {
+            // Find container name for dummy logs
+            let name = id.clone()
+            match s.state {
+                UiState.Running { containers } => {
+                    for c in containers {
+                        if c.Id == id {
+                            name = std.text.join(c.Names, ", ")
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let text = dummy_logs(name)
+            s.view_mode = ViewMode.Logs { id: id, text: text }
+        }
+        Msg.CloseView => {
+            s.view_mode = ViewMode.None
+        }
+        Msg.Inspect { id } => {
+            let cname = id.clone()
+            let cimage = "".clone()
+            let cports = "".clone()
+            match s.state {
+                UiState.Running { containers } => {
+                    for c in containers {
+                        if c.Id == id {
+                            cname = std.text.join(c.Names, ", ")
+                            cimage = c.Image.clone()
+                            cports = ports_label(c.Ports)
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let text = dummy_inspect(cname, id, cimage, cports)
+            s.view_mode = ViewMode.Inspect { id: id, text: text }
         }
         Msg.StartMachine => {
             refresh(mut s)

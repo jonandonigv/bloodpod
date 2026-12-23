@@ -49,11 +49,11 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 ## Prioritized features
 
 ### Must-have
-- **Container list with status** (name, image, state, ports). [Partial: name+state shown; image/ports pending] Rationale: core value of a manager; all four sources center on container listing. Sources: Podman `ps` (https://docs.podman.io/en/latest/Commands.html), Podman Desktop dashboard, lazydocker status view, ctop grid.
-- **Start/stop/restart/remove containers**. [Done: start/stop/remove] Rationale: basic lifecycle; smallest useful control surface. Sources: Podman start/stop/restart/rm, Podman Desktop manage, lazydocker restart/remove.
-- **View container logs**. [Not started] Rationale: first debugging step; available in all tools. Sources: Podman `logs`, Podman Desktop docs, lazydocker, ctop `l`.
+- **Container list with status** (name, image, state, ports). [Done] Rationale: core value of a manager; all four sources center on container listing. Sources: Podman `ps` (https://docs.podman.io/en/latest/Commands.html), Podman Desktop dashboard, lazydocker status view, ctop grid.
+- **Start/stop/restart/remove containers**. [Done: start/stop/restart/remove] Rationale: basic lifecycle; smallest useful control surface. Sources: Podman start/stop/restart/rm, Podman Desktop manage, lazydocker restart/remove.
+- **View container logs**. [Done] Rationale: first debugging step; available in all tools. Sources: Podman `logs`, Podman Desktop docs, lazydocker, ctop `l`.
 - **Refresh/reload state**. [Done] Rationale: state changes externally; prototype already implies refresh. Source: current desktop prototype (`Msg.Refresh`).
-- **Container details/inspect** (image, ports, mounts). [Partial: details panel on select; inspect pending] Rationale: needed to act safely; Podman `inspect`. Source: https://docs.podman.io/en/latest/Commands.html
+- **Container details/inspect** (image, ports, mounts). [Done: details panel + inspect] Rationale: needed to act safely; Podman `inspect`. Source: https://docs.podman.io/en/latest/Commands.html
 
 ### Nice-to-have
 - **Live resource metrics** (CPU/mem) per container. Rationale: useful but adds polling/UI complexity. Sources: Podman `stats`, ctop, lazydocker graphs.
