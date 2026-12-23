@@ -206,9 +206,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                             }
                             ui.kit.divider_h(mut v, "logs_div", THEME)
                             let log_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                            for line in text.split("\n") {
-                                v.text("logline", line, log_st)
-                            }
+                            v.text("logtext", text, log_st)
                         }
                     }
                     ViewMode.Inspect { id, text } => {
@@ -219,9 +217,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                             }
                             ui.kit.divider_h(mut v, "inspect_div", THEME)
                             let ins_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                            for line in text.split("\n") {
-                                v.text("inspline", line, ins_st)
-                            }
+                            v.text("instext", text, ins_st)
                         }
                     }
                     ViewMode.None => {}
@@ -320,41 +316,15 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             s.confirm_remove = ""
         }
         Msg.ViewLogs { id } => {
-            // Find container name for dummy logs
-            let name = id.clone()
-            match s.state {
-                UiState.Running { containers } => {
-                    for c in containers {
-                        if c.Id == id {
-                            name = std.text.join(c.Names, ", ")
-                        }
-                    }
-                }
-                _ => {}
-            }
-            let text = dummy_logs(name)
+            let cname = id.clone()
+            let text = dummy_logs(cname)
             s.view_mode = ViewMode.Logs { id: id, text: text }
         }
         Msg.CloseView => {
             s.view_mode = ViewMode.None
         }
         Msg.Inspect { id } => {
-            let cname = id.clone()
-            let cimage = "".clone()
-            let cports = "".clone()
-            match s.state {
-                UiState.Running { containers } => {
-                    for c in containers {
-                        if c.Id == id {
-                            cname = std.text.join(c.Names, ", ")
-                            cimage = c.Image.clone()
-                            cports = ports_label(c.Ports)
-                        }
-                    }
-                }
-                _ => {}
-            }
-            let text = dummy_inspect(cname, id, cimage, cports)
+            let text = dummy_inspect(id.clone(), id, "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone())
             s.view_mode = ViewMode.Inspect { id: id, text: text }
         }
         Msg.StartMachine => {
