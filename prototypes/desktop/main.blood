@@ -2,28 +2,82 @@ namespace app
 
 @derive(std.Json, Eq) pub struct Container { Id: str, Names: Vec<str>, Image: str, State: str, Status: str }
 
-pub struct AppState { running: bool = false, containers: Vec<Container> = Vec.new<Container>(), error: str = "" }
+@derive(Eq) pub enum UiState { Idle, Loading, Running { containers: Vec<Container> }, Error { msg: str } }
 
-@derive(Copy, Eq) pub enum Msg { Refresh }
+pub struct AppState { state: UiState = UiState.Idle, selected: str = "", last_updated: str = "", action_error: str = "" }
 
-fn draw(s: AppState, mut v: ui.View<Msg>) {
-    v.col("s", ui.Box { gap: 8.0 }) { mut v =>
-        v.label(if s.running { "Podman: running" } else { "Podman: not running" })
-        if s.containers.is_empty() {
-            v.label("no containers")
-        } else {
-            for c in s.containers {
-                v.label("${std.text.join(c.Names, ", ")} - ${c.State}")
-            }
-        }
-        v.button("refresh", "Refresh", Msg.Refresh)
-        if !s.error.is_empty() {
-            v.label(s.error)
-        }
+@derive(Eq) pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Remove { id: str } }
+
+fn status_label(s: UiState) -> str {
+    match s {
+        UiState.Idle => "Podman: idle"
+        UiState.Loading => "Podman: loading"
+        UiState.Running { .. } => "Podman: running"
+        UiState.Error { .. } => "Podman: error"
     }
 }
 
+fn draw(s: AppState, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("header", ui.Box { gap: 8.0 }) { mut v =>
+            v.label(status_label(s.state))
+            v.label(s.last_updated)
+            if !s.action_error.is_empty() {
+                v.label(s.action_error)
+            }
+        }
+        match s.state {
+            UiState.Idle => {}
+            UiState.Loading => { v.label("loading...") }
+            UiState.Error { msg } => { v.label(msg) }
+            UiState.Running { containers } => {
+                if containers.is_empty() {
+                    v.label("no containers")
+                } else {
+                    v.scroll("body", ui.Box { gap: 4.0 }) { mut v =>
+                        for c in containers {
+                            v.col("row_${c.Id}", ui.Box { gap: 4.0 }) { mut v =>
+                                v.label("${std.text.join(c.Names, ", ")} - ${c.State}")
+                                v.row("btns_${c.Id}", ui.Box { gap: 4.0 }) { mut v =>
+                                    v.button("start_${c.Id}", "Start", Msg.Start { id: c.Id.clone() })
+                                    v.button("stop_${c.Id}", "Stop", Msg.Stop { id: c.Id.clone() })
+                                    v.button("remove_${c.Id}", "Remove", Msg.Remove { id: c.Id.clone() })
+                                }
+                                if s.selected == c.Id {
+                                    v.label("Image: ${c.Image}")
+                                    v.label("Id: ${c.Id}")
+                                    v.label("Status: ${c.Status}")
+                                }
+                                v.on_click(move Msg.Select { id: c.Id.clone() })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.button("refresh", "Refresh", Msg.Refresh)
+    }
+}
+
+fn do_action(mut s: AppState, id: str, verb: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, verb)
+    std.sys.arg(mut cmd, id)
+    let ok = try {
+        let out = std.sys.Process.run_status(cmd)?
+        match out.status {
+            std.sys.Exit.Code { code: 0u8 } => true,
+            _ => false,
+        }
+    } catch { std.sys.IoError { .. } => false }
+    if !ok {
+        s.action_error = "podman $verb failed"
+    }
+    refresh(mut s)
+}
+
 fn refresh(mut s: AppState) needs { std.sys.Process } {
+    s.state = UiState.Loading
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "info")
     let running = try {
@@ -33,38 +87,51 @@ fn refresh(mut s: AppState) needs { std.sys.Process } {
             _ => false,
         }
     } catch { std.sys.IoError { .. } => false }
-    s.running = running
-
-    if running {
-        let cmd2 = std.sys.command("podman")
-        std.sys.arg(mut cmd2, "ps")
-        std.sys.arg(mut cmd2, "-a")
-        std.sys.arg(mut cmd2, "--format")
-        std.sys.arg(mut cmd2, "json")
-        let decoded = try {
-            let out2 = std.sys.Process.run_status(cmd2)?
-            let containers = std.json.decode<Vec<Container>>(out2.stdout)?
-            s.containers = containers
-            s.error = ""
-            true
-        } catch {
-            std.sys.IoError { .. } => { s.error = "podman ps failed"; false }
-            std.json.Bad { .. } => { s.error = "podman ps json failed"; false }
-        }
-        if !decoded {
-            // leave containers as-is
-        }
+    if !running {
+        s.state = UiState.Error { msg: "Podman not running" }
+        s.action_error = "Podman not running"
+        return
+    }
+    let cmd2 = std.sys.command("podman")
+    std.sys.arg(mut cmd2, "ps")
+    std.sys.arg(mut cmd2, "-a")
+    std.sys.arg(mut cmd2, "--format")
+    std.sys.arg(mut cmd2, "json")
+    let decoded = try {
+        let out2 = std.sys.Process.run_status(cmd2)?
+        let containers = std.json.decode<Vec<Container>>(out2.stdout)?
+        s.state = UiState.Running { containers: containers }
+        s.last_updated = "refreshed"
+        s.action_error = ""
+        true
+    } catch {
+        std.sys.IoError { .. } => { s.action_error = "podman ps failed"; false }
+        std.json.Bad { .. } => { s.action_error = "podman ps json failed"; false }
+    }
+    if !decoded {
+        let err = s.action_error.clone()
+        s.state = UiState.Error { msg: err }
     }
 }
 
 fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.Process } {
     match move msg {
         Msg.Refresh => refresh(mut s)
+        Msg.Select { id } => {
+            if s.selected == id {
+                s.selected = ""
+            } else {
+                s.selected = id
+            }
+        }
+        Msg.Start { id } => do_action(mut s, id, "start")
+        Msg.Stop { id } => do_action(mut s, id, "stop")
+        Msg.Remove { id } => do_action(mut s, id, "rm")
     }
 }
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.SystemProcess } {
-        ui.app.run("bloodpod", 320.0, 200.0, AppState {}, draw, on)
+        ui.app.run("bloodpod", 720.0, 480.0, AppState {}, draw, on)
     }
 }
