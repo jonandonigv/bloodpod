@@ -1,0 +1,6 @@
+namespace app
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("bloodpod tui prototype (deps linked; tui runtime loop pending)\n")?
+    0
+}

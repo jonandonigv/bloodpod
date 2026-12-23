@@ -1,0 +1,24 @@
+namespace app
+
+@derive(Copy, Eq) pub enum Msg { Refresh }
+@derive(Copy) pub struct State { running: bool = false }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    v.col("s", ui.Box { gap: 8.0 }) { mut v =>
+        v.label("Podman status:")
+        v.label(if s.running { "running" } else { "not running" })
+        v.button("refresh", "Refresh", Msg.Refresh)
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Refresh => s.running = !s.running
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("bloodpod", 320.0, 200.0, State {}, draw, on)
+    }
+}
