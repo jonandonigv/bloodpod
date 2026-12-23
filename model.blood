@@ -1,0 +1,37 @@
+namespace app
+
+
+@derive(std.Json, Eq) pub struct Port { host_port: u32, container_port: u32, protocol: str }
+
+@derive(std.Json, Eq) pub struct Container { Id: str, Names: Vec<str>, Image: str, State: str, Status: str, Ports: Vec<Port> }
+
+@derive(Eq) pub enum UiState { Idle, Loading, Running { containers: Vec<Container> }, Error { msg: str } }
+
+@derive(Eq) pub enum ViewMode { None, Logs { id: str, text: str }, Inspect { id: str, text: str } }
+
+@derive(Copy, Eq) pub enum SortKey { Name, State, Image }
+@derive(Copy, Eq) pub enum SortDir { Asc, Desc }
+@derive(Copy, Eq) pub enum StateFilter { All, Running, Exited, Created }
+
+pub struct FilterSort {
+    filter_field: ui.TextField = ui.TextField {}
+    state_filter: StateFilter = StateFilter.All
+    sort_key: SortKey = SortKey.Name
+    sort_dir: SortDir = SortDir.Asc
+}
+
+pub struct AppState {
+    state: UiState = UiState.Idle
+    selected: str = ""
+    last_updated: str = ""
+    action_error: str = ""
+    working: str = ""
+    last_action: str = ""
+    confirm_remove: str = ""
+    view_mode: ViewMode = ViewMode.None
+    filter: FilterSort = FilterSort {}
+}
+
+pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter }
+
+const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark

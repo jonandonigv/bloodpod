@@ -1,0 +1,71 @@
+namespace app
+
+
+// Dummy data for UX verification (no podman required)
+fn dummy_containers() -> Vec<Container> {
+    let ports1: Vec<Port> = Vec.new()
+    ports1.push(Port { host_port: 8080u32, container_port: 80u32, protocol: "tcp" })
+    let ports2: Vec<Port> = Vec.new()
+    ports2.push(Port { host_port: 3000u32, container_port: 3000u32, protocol: "tcp" })
+    let ports2b: Vec<Port> = Vec.new()
+    ports2b.push(Port { host_port: 5432u32, container_port: 5432u32, protocol: "tcp" })
+    let containers: Vec<Container> = Vec.new()
+    let names1: Vec<str> = Vec.new()
+    names1.push("web-app")
+    containers.push(Container { Id: "abc123def456", Names: names1, Image: "docker.io/library/nginx:latest", State: "running", Status: "Up 2 hours", Ports: ports1 })
+    let names2: Vec<str> = Vec.new()
+    names2.push("api-server")
+    containers.push(Container { Id: "def456ghi789", Names: names2, Image: "docker.io/library/node:18", State: "exited", Status: "Exited (0) 1 hour ago", Ports: ports2 })
+    let names3: Vec<str> = Vec.new()
+    names3.push("db")
+    containers.push(Container { Id: "ghi789jkl012", Names: names3, Image: "docker.io/library/postgres:15", State: "running", Status: "Up 3 hours", Ports: ports2b })
+    let names4: Vec<str> = Vec.new()
+    names4.push("worker")
+    let empty_ports: Vec<Port> = Vec.new()
+    containers.push(Container { Id: "jkl012mno345", Names: names4, Image: "docker.io/library/alpine:latest", State: "created", Status: "Created", Ports: empty_ports })
+    containers
+}
+
+fn dummy_logs(name: str) -> str {
+    "Logs for ${name}: started, listening on port 80, 3 requests served, no errors"
+}
+
+fn dummy_inspect(name: str, id: str, image: str, ports: str) -> str {
+    "Name: ${name}\nId: ${id}\nImage: ${image}\nState: running\nPorts: ${ports}\nMounts: /data -> /var/lib/data\nEnv: PATH=/usr/bin, HOME=/root\nNetwork: podman (bridge)\nCreated: 2026-12-23T08:00:00Z"
+}
+
+fn state_badge_tone(state: str) -> ui.kit.BadgeTone {
+    if state == "running" { ui.kit.BadgeTone.Ok }
+    else if state == "exited" { ui.kit.BadgeTone.Danger }
+    else { ui.kit.BadgeTone.Neutral }
+}
+
+fn ports_label(ports: Vec<Port>) -> str {
+    if ports.is_empty() { return "" }
+    let parts: Vec<str> = Vec.new()
+    for p in ports {
+        parts.push("${p.host_port}->${p.container_port}/${p.protocol}")
+    }
+    std.text.join(parts, ", ")
+}
+
+fn matches_filter(c: Container, fs: FilterSort) -> bool {
+    let state_ok = match fs.state_filter {
+        StateFilter.All => true
+        StateFilter.Running => c.State == "running"
+        StateFilter.Exited => c.State == "exited"
+        StateFilter.Created => c.State == "created"
+    }
+    if !state_ok { return false }
+    let ft = fs.filter_field.value.clone()
+    if ft.is_empty() { return true }
+    let name = std.text.join(c.Names, ", ")
+    if name.contains(ft.clone()) { return true }
+    if c.Image.contains(ft.clone()) { return true }
+    false
+}
+
+fn filter_changed(move change: ui.FieldChange) -> Msg {
+    Msg.FilterChange { change: change }
+}
+
