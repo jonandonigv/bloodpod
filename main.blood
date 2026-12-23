@@ -8,14 +8,7 @@ pub struct AppState { state: UiState = UiState.Idle, selected: str = "", last_up
 
 @derive(Eq) pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Remove { id: str }, StartMachine, RunSample }
 
-fn status_label(s: UiState) -> str {
-    match s {
-        UiState.Idle => "Podman: idle"
-        UiState.Loading => "Podman: loading..."
-        UiState.Running { .. } => "Podman: running"
-        UiState.Error { .. } => "Podman: not running"
-    }
-}
+const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark
 
 fn run_podman(args: [str]) -> bool needs { std.sys.Process } {
     let cmd = std.sys.command("podman")
@@ -32,61 +25,84 @@ fn run_podman(args: [str]) -> bool needs { std.sys.Process } {
     ok
 }
 
+fn state_badge_tone(state: str) -> ui.kit.BadgeTone {
+    if state == "running" { ui.kit.BadgeTone.Ok }
+    else if state == "exited" { ui.kit.BadgeTone.Danger }
+    else { ui.kit.BadgeTone.Neutral }
+}
+
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    v.col("root", ui.Box { gap: 8.0 }) { mut v =>
-        v.row("header", ui.Box { gap: 8.0 }) { mut v =>
-            v.label(status_label(s.state))
+    v.col("root", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        // Header
+        v.row("header", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.label("bloodpod")
+            match s.state {
+                UiState.Running { .. } => ui.kit.badge(mut v, "status", "running", ui.kit.BadgeTone.Ok, THEME)
+                UiState.Error { .. } => ui.kit.badge(mut v, "status", "stopped", ui.kit.BadgeTone.Danger, THEME)
+                UiState.Loading => ui.kit.badge(mut v, "status", "loading", ui.kit.BadgeTone.Warn, THEME)
+                UiState.Idle => ui.kit.badge(mut v, "status", "idle", ui.kit.BadgeTone.Neutral, THEME)
+            }
             if !s.last_updated.is_empty() {
                 v.label(s.last_updated)
             }
-            if !s.action_error.is_empty() {
-                v.label(s.action_error)
+            v.row("hdr_actions", ui.Box { gap: 4.0 }) { mut v =>
+                v.button("refresh", "Refresh", Msg.Refresh)
             }
         }
+        ui.kit.divider_h(mut v, "div", THEME)
+        if !s.action_error.is_empty() {
+            ui.kit.badge(mut v, "err", s.action_error.clone(), ui.kit.BadgeTone.Danger, THEME)
+        }
+        // Body
         match s.state {
             UiState.Idle => {
-                v.label("Ready. Click Refresh to load containers.")
+                ui.kit.card_titled(mut v, "idle_card", "Ready", "Click Refresh to load containers.", .Elevated, THEME) { mut v =>
+                    v.label("Podman state has not been checked yet.")
+                }
             }
             UiState.Loading => {
-                v.label("Loading containers...")
+                ui.kit.card_titled(mut v, "loading_card", "Loading", "Querying Podman...", .Elevated, THEME) { mut v =>
+                    v.label("Please wait.")
+                }
             }
             UiState.Error { .. } => {
-                v.col("empty", ui.Box { gap: 8.0 }) { mut v =>
-                    v.label("Podman isn't running")
-                    v.label("The Podman machine is stopped, so there are no containers to show.")
-                    v.row("empty_btns", ui.Box { gap: 4.0 }) { mut v =>
+                ui.kit.card_titled(mut v, "err_card", "Podman isn't running", "The Podman machine is stopped, so there are no containers to show.", .Elevated, THEME) { mut v =>
+                    v.row("err_btns", ui.Box { gap: 4.0 }) { mut v =>
                         v.button("start_machine", "Start Podman machine", Msg.StartMachine)
-                        v.button("refresh", "Refresh", Msg.Refresh)
+                        v.button("refresh2", "Refresh", Msg.Refresh)
                     }
                     v.label("Tip: podman machine start")
                 }
             }
             UiState.Running { containers } => {
                 if containers.is_empty() {
-                    v.col("empty", ui.Box { gap: 8.0 }) { mut v =>
-                        v.label("No containers yet")
-                        v.label("Podman is running but no containers exist.")
+                    ui.kit.card_titled(mut v, "empty_card", "No containers yet", "Podman is running but no containers exist.", .Elevated, THEME) { mut v =>
                         v.row("empty_btns", ui.Box { gap: 4.0 }) { mut v =>
                             v.button("run_sample", "Run sample container", Msg.RunSample)
-                            v.button("refresh2", "Refresh", Msg.Refresh)
+                            v.button("refresh3", "Refresh", Msg.Refresh)
                         }
                         v.label("Tip: podman run -d --name demo alpine sleep 300")
                     }
                 } else {
-                    v.scroll("body", ui.Box { gap: 4.0 }) { mut v =>
+                    v.scroll("body", ui.Box { gap: 8.0 }) { mut v =>
                         for c in containers {
-                            v.col("row_${c.Id}", ui.Box { gap: 4.0 }) { mut v =>
-                                v.label("${std.text.join(c.Names, ", ")} - ${c.State} - ${c.Image}")
+                            ui.kit.card_toned(mut v, "row_${c.Id}", .Default, THEME) { mut v =>
+                                v.row("row_hdr_${c.Id}", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                                    v.label(std.text.join(c.Names, ", "))
+                                    ui.kit.badge(mut v, "st_${c.Id}", c.State.clone(), state_badge_tone(c.State), THEME)
+                                }
+                                v.label(c.Image)
                                 v.row("btns_${c.Id}", ui.Box { gap: 4.0 }) { mut v =>
                                     v.button("start_${c.Id}", "Start", Msg.Start { id: c.Id.clone() })
                                     v.button("stop_${c.Id}", "Stop", Msg.Stop { id: c.Id.clone() })
                                     v.button("remove_${c.Id}", "Remove", Msg.Remove { id: c.Id.clone() })
+                                    v.button("details_${c.Id}", "Details", Msg.Select { id: c.Id.clone() })
                                 }
                                 if s.selected == c.Id {
+                                    ui.kit.divider_h(mut v, "det_div_${c.Id}", THEME)
                                     v.label("Id: ${c.Id}")
                                     v.label("Status: ${c.Status}")
                                 }
-                                v.on_click(move Msg.Select { id: c.Id.clone() })
                             }
                         }
                     }
@@ -164,6 +180,6 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) needs { std.sys.P
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.SystemProcess } {
-        ui.app.run("bloodpod", 720.0, 480.0, AppState {}, draw, on)
+        ui.app.run("bloodpod", 760.0, 520.0, AppState {}, draw, on)
     }
 }
