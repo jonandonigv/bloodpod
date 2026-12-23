@@ -49,7 +49,7 @@ fn dummy_containers() -> Vec<Container> {
 }
 
 fn dummy_logs(name: str) -> str {
-    "2026-12-23T10:00:00Z INFO  ${name}: starting up\n2026-12-23T10:00:01Z INFO  ${name}: listening on port 80\n2026-12-23T10:00:02Z DEBUG ${name}: connection from 127.0.0.1\n2026-12-23T10:00:03Z INFO  ${name}: request GET / -> 200\n2026-12-23T10:00:04Z WARN  ${name}: slow query 120ms\n2026-12-23T10:00:05Z INFO  ${name}: request GET /health -> 200\n2026-12-23T10:00:06Z INFO  ${name}: shutting down gracefully"
+    "Logs for ${name}: started, listening on port 80, 3 requests served, no errors"
 }
 
 fn dummy_inspect(name: str, id: str, image: str, ports: str) -> str {
