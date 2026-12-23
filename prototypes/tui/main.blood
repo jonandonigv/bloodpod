@@ -1,6 +1,10 @@
 namespace app
 
+/// TUI prototype: blocked. tui.run requires terminal.TermWakeCtlSys, which is
+/// reserved for std/compiler (.Unsafe) and cannot be granted to a user package,
+/// so a runnable frame loop cannot be wired from here. pkg/ui (desktop) is the
+/// viable surface. See prototypes/desktop for the working prototype.
 pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("bloodpod tui prototype (deps linked; tui runtime loop pending)\n")?
+    std.sys.Stdio.write_out("tui prototype blocked: see main.blood note\n")?
     0
 }

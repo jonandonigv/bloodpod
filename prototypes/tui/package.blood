@@ -6,4 +6,7 @@ Package {
         Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
         Dep { name: "terminal", source: .Blood, allow_ffi: true, caps: [.Env] }
     ]
+    ffi: .Some { value: Ffi {
+        symbols: ["blood_term_wake"]
+    } }
 }
