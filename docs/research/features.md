@@ -57,7 +57,7 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 
 ### Nice-to-have
 - **Live resource metrics** (CPU/mem) per container. Rationale: useful but adds polling/UI complexity. Sources: Podman `stats`, ctop, lazydocker graphs.
-- **Filter and sort containers**. Rationale: improves usability as counts grow. Source: ctop keybindings.
+- **Filter and sort containers**. [Done] Rationale: improves usability as counts grow. Source: ctop keybindings.
 - **Image list with pull/remove**. Rationale: common workflow but secondary to running containers. Sources: Podman images/pull/rmi; Podman Desktop images.
 - **Pods list/manage**. Rationale: Podman-specific but adds scope. Sources: Podman `pod`; Podman Desktop pods.
 - **Volumes/networks list**. Rationale: useful for cleanup/debugging. Sources: Podman volume/network.

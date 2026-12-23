@@ -8,6 +8,17 @@ namespace app
 
 @derive(Eq) pub enum ViewMode { None, Logs { id: str, text: str }, Inspect { id: str, text: str } }
 
+@derive(Copy, Eq) pub enum SortKey { Name, State, Image }
+@derive(Copy, Eq) pub enum SortDir { Asc, Desc }
+@derive(Copy, Eq) pub enum StateFilter { All, Running, Exited, Created }
+
+pub struct FilterSort {
+    filter_field: ui.TextField = ui.TextField {}
+    state_filter: StateFilter = StateFilter.All
+    sort_key: SortKey = SortKey.Name
+    sort_dir: SortDir = SortDir.Asc
+}
+
 pub struct AppState {
     state: UiState = UiState.Idle
     selected: str = ""
@@ -17,9 +28,10 @@ pub struct AppState {
     last_action: str = ""
     confirm_remove: str = ""
     view_mode: ViewMode = ViewMode.None
+    filter: FilterSort = FilterSort {}
 }
 
-@derive(Eq) pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample }
+pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter }
 
 const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark
 
@@ -69,6 +81,26 @@ fn ports_label(ports: Vec<Port>) -> str {
         parts.push("${p.host_port}->${p.container_port}/${p.protocol}")
     }
     std.text.join(parts, ", ")
+}
+
+fn matches_filter(c: Container, fs: FilterSort) -> bool {
+    let state_ok = match fs.state_filter {
+        StateFilter.All => true
+        StateFilter.Running => c.State == "running"
+        StateFilter.Exited => c.State == "exited"
+        StateFilter.Created => c.State == "created"
+    }
+    if !state_ok { return false }
+    let ft = fs.filter_field.value.clone()
+    if ft.is_empty() { return true }
+    let name = std.text.join(c.Names, ", ")
+    if name.contains(ft.clone()) { return true }
+    if c.Image.contains(ft.clone()) { return true }
+    false
+}
+
+fn filter_changed(move change: ui.FieldChange) -> Msg {
+    Msg.FilterChange { change: change }
 }
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
@@ -135,8 +167,59 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                         v.label("Tip: podman run -d --name demo alpine sleep 300")
                     }
                 } else {
-                    v.scroll("body", ui.Box { gap: 8.0, h: .Fill }) { mut v =>
-                        for c in containers {
+                    // Filter/sort controls (removed)
+                    // Filter/sort controls
+                    ui.kit.card_toned(mut v, "filter_bar", .Default, THEME) { mut v =>
+                        v.row("filter_row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                            v.text_field("filter_text", "Filter", s.filter.filter_field, ui.FieldSpec { w: .Fixed(160.0), h: .Fixed(24.0) }, filter_changed)
+                            v.button("sf_all", "All", Msg.SetStateFilter { f: StateFilter.All })
+                            v.button("sf_run", "Running", Msg.SetStateFilter { f: StateFilter.Running })
+                            v.button("sf_exit", "Exited", Msg.SetStateFilter { f: StateFilter.Exited })
+                            v.button("sf_created", "Created", Msg.SetStateFilter { f: StateFilter.Created })
+                        }
+                        v.row("sort_row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                            v.label("Sort:")
+                            v.button("sk_name", "Name", Msg.SetSortKey { key: SortKey.Name })
+                            v.button("sk_state", "State", Msg.SetSortKey { key: SortKey.State })
+                            v.button("sk_image", "Image", Msg.SetSortKey { key: SortKey.Image })
+                            v.button("sort_dir", "ToggleDir", Msg.ToggleSortDir)
+                            v.button("clear_filter", "Clear", Msg.ClearFilter)
+                        }
+                    }
+                    // Derived visible list
+                    let visible: Vec<Container> = Vec.new()
+                    for c in containers {
+                        if matches_filter(c, s.filter) {
+                            visible.push(c.clone())
+                        }
+                    }
+                    // Sort visible
+                    if s.filter.sort_key == SortKey.Name {
+                        if s.filter.sort_dir == SortDir.Asc {
+                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(std.text.join(a.Names, ", "), std.text.join(b.Names, ", ")) })
+                        } else {
+                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(std.text.join(b.Names, ", "), std.text.join(a.Names, ", ")) })
+                        }
+                    } else if s.filter.sort_key == SortKey.State {
+                        if s.filter.sort_dir == SortDir.Asc {
+                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(a.State, b.State) })
+                        } else {
+                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(b.State, a.State) })
+                        }
+                    } else {
+                        if s.filter.sort_dir == SortDir.Asc {
+                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(a.Image, b.Image) })
+                        } else {
+                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(b.Image, a.Image) })
+                        }
+                    }
+                    if visible.is_empty() {
+                        ui.kit.card_titled(mut v, "no_match_card", "No containers match", "Try adjusting the filter.", .Elevated, THEME) { mut v =>
+                            v.button("clear_filter2", "Clear filter", Msg.ClearFilter)
+                        }
+                    } else {
+                        v.scroll("body", ui.Box { gap: 8.0, h: .Fill }) { mut v =>
+                            for c in visible {
                             let is_working = s.working == c.Id
                             let is_selected = s.selected == c.Id
                             let is_confirming = s.confirm_remove == c.Id
@@ -195,6 +278,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                             }
                         }
                     }
+                }
                 }
                 // Modeless logs panel
                 match s.view_mode {
@@ -327,6 +411,28 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             let iid = id.clone()
             let text = dummy_inspect(iid.clone(), iid.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone())
             s.view_mode = ViewMode.Inspect { id: iid, text: text }
+        }
+        Msg.FilterChange { change } => {
+            let _ = s.filter.filter_field.apply_change(change)
+        }
+        Msg.SetStateFilter { f } => {
+            s.filter.state_filter = f
+        }
+        Msg.SetSortKey { key } => {
+            s.filter.sort_key = key
+        }
+        Msg.ToggleSortDir => {
+            if s.filter.sort_dir == SortDir.Asc {
+                s.filter.sort_dir = SortDir.Desc
+            } else {
+                s.filter.sort_dir = SortDir.Asc
+            }
+        }
+        Msg.ClearFilter => {
+            s.filter.filter_field = ui.TextField {}
+            s.filter.state_filter = StateFilter.All
+            s.filter.sort_key = SortKey.Name
+            s.filter.sort_dir = SortDir.Asc
         }
         Msg.StartMachine => {
             refresh(mut s)
