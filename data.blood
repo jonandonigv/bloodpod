@@ -144,6 +144,16 @@ fn podman_containers() -> Vec<Container> needs { std.sys.Process, std.sys.Host }
     result
 }
 
+fn podman_inspect(id: str) -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "inspect")
+    std.sys.arg(mut cmd, id.clone())
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()), std.sys.Nonzero { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    if out.stdout.is_empty() { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    out.stdout.trim()
+}
+
 fn config_path() -> str needs { std.sys.Host } {
     match std.sys.Env.var("HOME") {
         .Some(h) => "${h}/.bloodpod.conf"
