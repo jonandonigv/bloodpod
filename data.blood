@@ -30,8 +30,27 @@ fn dummy_logs(name: str) -> str {
     "Logs for ${name}: started, listening on port 80, 3 requests served, no errors"
 }
 
+fn podman_logs(id: str) -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "logs")
+    std.sys.arg(mut cmd, "--tail")
+    std.sys.arg(mut cmd, "100")
+    std.sys.arg(mut cmd, id.clone())
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_logs(id), std.sys.Nonzero { .. } => return dummy_logs(id) }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_logs(id) }
+    if out.stdout.is_empty() {
+        if out.stderr.is_empty() { return dummy_logs(id) }
+        return out.stderr
+    }
+    out.stdout
+}
+
 fn dummy_inspect(name: str, id: str, image: str, ports: str) -> str {
     "Name: ${name}\nId: ${id}\nImage: ${image}\nState: running\nPorts: ${ports}\nMounts: /data -> /var/lib/data\nEnv: PATH=/usr/bin, HOME=/root\nNetwork: podman (bridge)\nCreated: 2026-12-23T08:00:00Z"
+}
+
+fn dummy_metrics(name: str) -> str {
+    "metrics unavailable"
 }
 
 fn state_badge_tone(state: str) -> ui.kit.BadgeTone {
@@ -67,6 +86,142 @@ fn matches_filter(c: Container, fs: FilterSort) -> bool {
 
 fn filter_changed(move change: ui.FieldChange) -> Msg {
     Msg.FilterChange { change: change }
+}
+
+fn podman_start(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "start")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_stop(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "stop")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_restart(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "restart")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_rm(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "rm")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_available() -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "info")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_containers() -> Vec<Container> needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "ps")
+    std.sys.arg(mut cmd, "-a")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_containers(), std.sys.Nonzero { .. } => return dummy_containers() }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_containers() }
+    if out.stdout.is_empty() { return Vec.new() }
+    let parsed = try { std.json.decode<Vec<PodmanContainer>>(out.stdout)? } catch { std.json.Bad { .. } => return dummy_containers() }
+    let result: Vec<Container> = Vec.new()
+    for pc in parsed {
+        let ports: Vec<Port> = Vec.new()
+        for pp in pc.Ports {
+            ports.push(Port { host_port: pp.host_port, container_port: pp.container_port, protocol: pp.protocol.clone() })
+        }
+        result.push(Container { Id: pc.Id.clone(), Names: pc.Names.clone(), Image: pc.Image.clone(), State: pc.State.clone(), Status: pc.Status.clone(), Ports: ports })
+    }
+    result
+}
+
+fn podman_inspect(id: str) -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "inspect")
+    std.sys.arg(mut cmd, id.clone())
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()), std.sys.Nonzero { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    if out.stdout.is_empty() { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    out.stdout.trim()
+}
+
+fn podman_stats(id: str) -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "stats")
+    std.sys.arg(mut cmd, "--no-stream")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    std.sys.arg(mut cmd, id.clone())
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_metrics(id.clone()), std.sys.Nonzero { .. } => return dummy_metrics(id.clone()) }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_metrics(id.clone()) }
+    if out.stdout.is_empty() { return dummy_metrics(id.clone()) }
+    out.stdout.trim()
+}
+
+fn podman_images() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "images")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "no images", std.sys.Nonzero { .. } => return "no images" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "no images" }
+    if out.stdout.is_empty() { return "no images" }
+    let parsed = try { std.json.decode<Vec<Image>>(out.stdout)? } catch { std.json.Bad { .. } => return "no images" }
+    if parsed.is_empty() { return "no images" }
+    let lines: Vec<str> = Vec.new()
+    for img in parsed {
+        lines.push("${img.Repository}:${img.Tag}  ${img.Id}  ${img.Size}")
+    }
+    std.text.join(lines, "\n")
+}
+
+fn podman_pods() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "pod")
+    std.sys.arg(mut cmd, "ls")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
+    if out.stdout.is_empty() { return "none" }
+    out.stdout.trim()
+}
+
+fn podman_volumes() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "volume")
+    std.sys.arg(mut cmd, "ls")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
+    if out.stdout.is_empty() { return "none" }
+    out.stdout.trim()
+}
+
+fn podman_networks() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "network")
+    std.sys.arg(mut cmd, "ls")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
+    if out.stdout.is_empty() { return "none" }
+    out.stdout.trim()
 }
 
 fn config_path() -> str needs { std.sys.Host } {
