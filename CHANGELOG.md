@@ -3,6 +3,14 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.1] - 2026-12-24
+
+### Added
+- Persisted filter/sort/config: saves to `~/.bloodpod.conf` (JSON via `std.json`) on every filter/sort change; loaded on first refresh.
+
+### Changed
+- Package capabilities extended with `.Host` (Fs, Env, Clock, Net, Tty, Random) to support config persistence.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

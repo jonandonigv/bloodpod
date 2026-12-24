@@ -69,3 +69,57 @@ fn filter_changed(move change: ui.FieldChange) -> Msg {
     Msg.FilterChange { change: change }
 }
 
+fn config_path() -> str needs { std.sys.Host } {
+    match std.sys.Env.var("HOME") {
+        .Some(h) => "${h}/.bloodpod.conf"
+        None => "bloodpod.conf"
+    }
+}
+
+fn fs_to_config(fs: FilterSort) -> PodConfig {
+    PodConfig {
+        filter: fs.filter_field.value.clone(),
+        state_filter: match fs.state_filter {
+            StateFilter.All => "All"
+            StateFilter.Running => "Running"
+            StateFilter.Exited => "Exited"
+            StateFilter.Created => "Created"
+        },
+        sort_key: match fs.sort_key {
+            SortKey.Name => "Name"
+            SortKey.State => "State"
+            SortKey.Image => "Image"
+        },
+        sort_dir: if fs.sort_dir == SortDir.Asc { "Asc" } else { "Desc" }
+    }
+}
+
+fn config_to_fs(move cfg: PodConfig) -> FilterSort {
+    let fs = FilterSort {}
+    fs.filter_field = ui.TextField { value: cfg.filter }
+    fs.state_filter = if cfg.state_filter == "Running" { StateFilter.Running }
+        else if cfg.state_filter == "Exited" { StateFilter.Exited }
+        else if cfg.state_filter == "Created" { StateFilter.Created }
+        else { StateFilter.All }
+    fs.sort_key = if cfg.sort_key == "State" { SortKey.State }
+        else if cfg.sort_key == "Image" { SortKey.Image }
+        else { SortKey.Name }
+    fs.sort_dir = if cfg.sort_dir == "Desc" { SortDir.Desc } else { SortDir.Asc }
+    fs
+}
+
+fn save_config(fs: FilterSort) needs { std.sys.Host } {
+    let path = config_path()
+    let cfg = fs_to_config(fs)
+    let text = std.json.encode(cfg)
+    try { std.sys.write_text(path, text)? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn load_config() -> Option<FilterSort> needs { std.sys.Host } {
+    let path = config_path()
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+    if text.is_empty() { return .None }
+    let cfg = try { std.json.decode<PodConfig>(text)? } catch { std.json.Bad { .. } => PodConfig {} }
+    .Some(config_to_fs(cfg))
+}
+
