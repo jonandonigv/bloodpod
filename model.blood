@@ -28,10 +28,12 @@ pub struct AppState {
     working: str = ""
     last_action: str = ""
     confirm_remove: str = ""
+    refresh_token: u64 = 0u64
+    auto_refresh_active: bool = false
     view_mode: ViewMode = ViewMode.None
     filter: FilterSort = FilterSort {}
 }
 
-pub enum Msg { Refresh, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter }
+pub enum Msg { Refresh, Tick, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter }
 
 const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark
