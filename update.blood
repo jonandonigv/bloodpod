@@ -42,6 +42,7 @@ fn do_action(mut s: AppState, id: str, verb: str) {
 }
 
 fn refresh(mut s: AppState) {
+    s.refresh_token = s.refresh_token + 1u64
     s.state = UiState.Loading
     s.action_error = ""
     s.last_action = ""
@@ -51,9 +52,21 @@ fn refresh(mut s: AppState) {
     s.last_updated = "refreshed"
 }
 
-fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        Msg.Refresh => refresh(mut s)
+        Msg.Refresh => {
+            refresh(mut s)
+            if !s.auto_refresh_active {
+                s.auto_refresh_active = true
+            }
+            cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
+        }
+        Msg.Tick => {
+            if !(s.state is UiState.Loading) {
+                refresh(mut s)
+            }
+            cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
+        }
         Msg.Select { id } => {
             if s.selected == id {
                 s.selected = ""
@@ -125,9 +138,17 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         }
         Msg.StartMachine => {
             refresh(mut s)
+            if !s.auto_refresh_active {
+                s.auto_refresh_active = true
+                cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
+            }
         }
         Msg.RunSample => {
             refresh(mut s)
+            if !s.auto_refresh_active {
+                s.auto_refresh_active = true
+                cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
+            }
         }
     }
 }
