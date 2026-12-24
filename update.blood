@@ -92,6 +92,10 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             let text = podman_inspect(iid.clone())
             s.view_mode = ViewMode.Inspect { id: iid, text: text }
         }
+        Msg.ViewImages => {
+            let text = podman_images()
+            s.view_mode = ViewMode.Images { text: text }
+        }
         Msg.FilterChange { change } => {
             let _ = s.filter.filter_field.apply_change(change)
             save_config(s.filter)
