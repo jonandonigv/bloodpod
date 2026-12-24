@@ -1,44 +1,24 @@
 namespace app
 
-fn do_action(mut s: AppState, id: str, verb: str) {
+fn do_action(mut s: AppState, id: str, verb: str) needs { std.sys.Host, std.sys.Process } {
     s.working = id.clone()
     s.action_error = ""
     s.last_action = ""
-    // Dummy: toggle state based on verb
-    match s.state {
-        UiState.Running { containers } => {
-            let new_containers: Vec<Container> = Vec.new()
-            for c in containers {
-                if c.Id == id {
-                    let cstate = c.State.clone()
-                    let cstatus = c.Status.clone()
-                    let new_state = if verb == "start" { "running" }
-                        else if verb == "stop" { "exited" }
-                        else if verb == "restart" { "running" }
-                        else { cstate }
-                    let new_status = if verb == "start" { "Up 1 second" }
-                        else if verb == "stop" { "Exited (0) just now" }
-                        else if verb == "restart" { "Up 1 second" }
-                        else { cstatus }
-                    let cid = c.Id.clone()
-                    let cnames = c.Names.clone()
-                    let cimg = c.Image.clone()
-                    let cports = c.Ports.clone()
-                    new_containers.push(Container { Id: cid, Names: cnames, Image: cimg, State: new_state, Status: new_status, Ports: cports })
-                } else {
-                    new_containers.push(c.clone())
-                }
-            }
-            s.state = UiState.Running { containers: new_containers }
-        }
-        _ => {}
-    }
+    let ok = if verb == "start" { podman_start(id.clone()) }
+        else if verb == "stop" { podman_stop(id.clone()) }
+        else if verb == "restart" { podman_restart(id.clone()) }
+        else if verb == "rm" { podman_rm(id.clone()) }
+        else { true }
     s.working = ""
-    if verb == "start" { s.last_action = "started" }
-    else if verb == "stop" { s.last_action = "stopped" }
-    else if verb == "restart" { s.last_action = "restarted" }
-    else if verb == "rm" { s.last_action = "removed" }
-    s.last_updated = "refreshed"
+    refresh(mut s)
+    if !ok {
+        s.action_error = "${verb} failed"
+    } else {
+        if verb == "start" { s.last_action = "started" }
+        else if verb == "stop" { s.last_action = "stopped" }
+        else if verb == "restart" { s.last_action = "restarted" }
+        else if verb == "rm" { s.last_action = "removed" }
+    }
 }
 
 fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process } {
@@ -93,22 +73,8 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             s.confirm_remove = id
         }
         Msg.ConfirmRemove { id } => {
-            // Remove the container from the list
-            match s.state {
-                UiState.Running { containers } => {
-                    let new_containers: Vec<Container> = Vec.new()
-                    for c in containers {
-                        if c.Id != id {
-                            new_containers.push(c.clone())
-                        }
-                    }
-                    s.state = UiState.Running { containers: new_containers }
-                }
-                _ => {}
-            }
             s.confirm_remove = ""
-            s.last_action = "removed"
-            s.last_updated = "refreshed"
+            do_action(mut s, id, "rm")
         }
         Msg.CancelRemove => {
             s.confirm_remove = ""
