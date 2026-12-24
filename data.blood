@@ -188,6 +188,42 @@ fn podman_images() -> str needs { std.sys.Process, std.sys.Host } {
     std.text.join(lines, "\n")
 }
 
+fn podman_pods() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "pod")
+    std.sys.arg(mut cmd, "ls")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
+    if out.stdout.is_empty() { return "none" }
+    out.stdout.trim()
+}
+
+fn podman_volumes() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "volume")
+    std.sys.arg(mut cmd, "ls")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
+    if out.stdout.is_empty() { return "none" }
+    out.stdout.trim()
+}
+
+fn podman_networks() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "network")
+    std.sys.arg(mut cmd, "ls")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
+    if out.stdout.is_empty() { return "none" }
+    out.stdout.trim()
+}
+
 fn config_path() -> str needs { std.sys.Host } {
     match std.sys.Env.var("HOME") {
         .Some(h) => "${h}/.bloodpod.conf"
