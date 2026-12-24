@@ -30,6 +30,21 @@ fn dummy_logs(name: str) -> str {
     "Logs for ${name}: started, listening on port 80, 3 requests served, no errors"
 }
 
+fn podman_logs(id: str) -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "logs")
+    std.sys.arg(mut cmd, "--tail")
+    std.sys.arg(mut cmd, "100")
+    std.sys.arg(mut cmd, id.clone())
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_logs(id), std.sys.Nonzero { .. } => return dummy_logs(id) }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_logs(id) }
+    if out.stdout.is_empty() {
+        if out.stderr.is_empty() { return dummy_logs(id) }
+        return out.stderr
+    }
+    out.stdout
+}
+
 fn dummy_inspect(name: str, id: str, image: str, ports: str) -> str {
     "Name: ${name}\nId: ${id}\nImage: ${image}\nState: running\nPorts: ${ports}\nMounts: /data -> /var/lib/data\nEnv: PATH=/usr/bin, HOME=/root\nNetwork: podman (bridge)\nCreated: 2026-12-23T08:00:00Z"
 }
