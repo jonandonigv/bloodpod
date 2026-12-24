@@ -49,6 +49,10 @@ fn dummy_inspect(name: str, id: str, image: str, ports: str) -> str {
     "Name: ${name}\nId: ${id}\nImage: ${image}\nState: running\nPorts: ${ports}\nMounts: /data -> /var/lib/data\nEnv: PATH=/usr/bin, HOME=/root\nNetwork: podman (bridge)\nCreated: 2026-12-23T08:00:00Z"
 }
 
+fn dummy_metrics(name: str) -> str {
+    "metrics unavailable"
+}
+
 fn state_badge_tone(state: str) -> ui.kit.BadgeTone {
     if state == "running" { ui.kit.BadgeTone.Ok }
     else if state == "exited" { ui.kit.BadgeTone.Danger }
@@ -151,6 +155,19 @@ fn podman_inspect(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()), std.sys.Nonzero { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
     if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
     if out.stdout.is_empty() { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    out.stdout.trim()
+}
+
+fn podman_stats(id: str) -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "stats")
+    std.sys.arg(mut cmd, "--no-stream")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    std.sys.arg(mut cmd, id.clone())
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_metrics(id.clone()), std.sys.Nonzero { .. } => return dummy_metrics(id.clone()) }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_metrics(id.clone()) }
+    if out.stdout.is_empty() { return dummy_metrics(id.clone()) }
     out.stdout.trim()
 }
 

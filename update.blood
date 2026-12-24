@@ -92,6 +92,11 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             let text = podman_inspect(iid.clone())
             s.view_mode = ViewMode.Inspect { id: iid, text: text }
         }
+        Msg.ViewMetrics { id } => {
+            let iid = id.clone()
+            let text = podman_stats(iid.clone())
+            s.view_mode = ViewMode.Metrics { id: iid, text: text }
+        }
         Msg.ViewImages => {
             let text = podman_images()
             s.view_mode = ViewMode.Images { text: text }
