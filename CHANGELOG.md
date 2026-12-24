@@ -3,10 +3,23 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-24
 
 ### Added
-- Real Podman integration (slice 1): container list and liveness now shell out to `podman ps -a --format json` / `podman info` instead of dummy data. Falls back to dummy data on failure for now.
+- Real Podman integration: container list and liveness shell out to `podman ps -a --format json` / `podman info`.
+- Lifecycle actions (start/stop/restart/remove) shell out to `podman`.
+- Logs panel uses `podman logs`.
+- Inspect panel uses `podman inspect`.
+- Live metrics panel uses `podman stats --no-stream`.
+- Image list view uses `podman images`.
+- Pods, volumes, and networks list views.
+
+### Changed
+- `do_action` now calls real Podman commands then refreshes state.
+
+### Known limitations
+- Exec shell and system tray deferred (capability gaps: terminal embedding, OS integration).
+- Auto-refresh interval fixed at 5s; no persisted config beyond filter/sort.
 
 ## [0.1.1] - 2026-12-24
 

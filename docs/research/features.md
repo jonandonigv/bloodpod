@@ -56,11 +56,11 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 - **Container details/inspect** (image, ports, mounts). [Done: details panel + inspect] Rationale: needed to act safely; Podman `inspect`. Source: https://docs.podman.io/en/latest/Commands.html
 
 ### Nice-to-have
-- **Live resource metrics** (CPU/mem) per container. Rationale: useful but adds polling/UI complexity. Sources: Podman `stats`, ctop, lazydocker graphs.
+- **Live resource metrics** (CPU/mem) per container. [Done: 0.2.0] Sources: Podman `stats`, ctop, lazydocker graphs.
 - **Filter and sort containers**. [Done] Rationale: improves usability as counts grow. Source: ctop keybindings.
-- **Image list with pull/remove**. Rationale: common workflow but secondary to running containers. Sources: Podman images/pull/rmi; Podman Desktop images.
-- **Pods list/manage**. Rationale: Podman-specific but adds scope. Sources: Podman `pod`; Podman Desktop pods.
-- **Volumes/networks list**. Rationale: useful for cleanup/debugging. Sources: Podman volume/network.
+- **Image list** (list only). [Done: 0.2.0] Sources: Podman images; Podman Desktop images. (pull/remove deferred)
+- **Pods list** (list only). [Done: 0.2.0] Sources: Podman `pod`. (manage deferred)
+- **Volumes/networks list**. [Done: 0.2.0] Sources: Podman volume/network.
 - **Exec into container (shell)**. Rationale: high value, but needs terminal embedding. Sources: Podman `exec`, Podman Desktop terminal, ctop `e`, lazydocker attach.
 - **Persisted filters/sort/config**. [Done: 0.1.1, ~/.bloodpod.conf via std.sys.Host] Rationale: quality-of-life; ctop saves config. Source: ctop `S`.
 - **System tray status**. Rationale: quick access; Podman Desktop provides it, but optional for small app. Source: Podman Desktop README.
