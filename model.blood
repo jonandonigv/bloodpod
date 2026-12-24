@@ -11,7 +11,7 @@ namespace app
 
 @derive(Eq) pub enum UiState { Idle, Loading, Running { containers: Vec<Container> }, Error { msg: str } }
 
-@derive(Eq) pub enum ViewMode { None, Logs { id: str, text: str }, Inspect { id: str, text: str } }
+@derive(Eq) pub enum ViewMode { None, Logs { id: str, text: str }, Inspect { id: str, text: str }, Metrics { id: str, text: str } }
 
 @derive(Copy, Eq) pub enum SortKey { Name, State, Image }
 @derive(Copy, Eq) pub enum SortDir { Asc, Desc }
@@ -46,6 +46,6 @@ pub struct AppState {
     config_loaded: bool = false
 }
 
-pub enum Msg { Refresh, Tick, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter }
+pub enum Msg { Refresh, Tick, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, ViewMetrics { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter }
 
 const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark
