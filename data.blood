@@ -69,6 +69,38 @@ fn filter_changed(move change: ui.FieldChange) -> Msg {
     Msg.FilterChange { change: change }
 }
 
+fn podman_start(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "start")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_stop(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "stop")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_restart(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "restart")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_rm(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "rm")
+    std.sys.arg(mut cmd, id)
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
 fn podman_available() -> bool needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "info")
