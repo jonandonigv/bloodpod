@@ -41,7 +41,7 @@ fn do_action(mut s: AppState, id: str, verb: str) {
     s.last_updated = "refreshed"
 }
 
-fn refresh(mut s: AppState) {
+fn refresh(mut s: AppState) needs { std.sys.Host } {
     s.refresh_token = s.refresh_token + 1u64
     s.state = UiState.Loading
     s.action_error = ""
@@ -49,10 +49,17 @@ fn refresh(mut s: AppState) {
     s.view_mode = ViewMode.None
     // Dummy data: simulate loading then populate
     s.state = UiState.Running { containers: dummy_containers() }
+    if !s.config_loaded {
+        match load_config() {
+            Some(fs) => { s.filter = fs }
+            None => {}
+        }
+        s.config_loaded = true
+    }
     s.last_updated = "refreshed"
 }
 
-fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host } {
     match move msg {
         Msg.Refresh => {
             refresh(mut s)
@@ -116,12 +123,15 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         Msg.FilterChange { change } => {
             let _ = s.filter.filter_field.apply_change(change)
+            save_config(s.filter)
         }
         Msg.SetStateFilter { f } => {
             s.filter.state_filter = f
+            save_config(s.filter)
         }
         Msg.SetSortKey { key } => {
             s.filter.sort_key = key
+            save_config(s.filter)
         }
         Msg.ToggleSortDir => {
             if s.filter.sort_dir == SortDir.Asc {
@@ -129,12 +139,14 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else {
                 s.filter.sort_dir = SortDir.Asc
             }
+            save_config(s.filter)
         }
         Msg.ClearFilter => {
             s.filter.filter_field = ui.TextField {}
             s.filter.state_filter = StateFilter.All
             s.filter.sort_key = SortKey.Name
             s.filter.sort_dir = SortDir.Asc
+            save_config(s.filter)
         }
         Msg.StartMachine => {
             refresh(mut s)

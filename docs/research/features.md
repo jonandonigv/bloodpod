@@ -62,7 +62,7 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 - **Pods list/manage**. Rationale: Podman-specific but adds scope. Sources: Podman `pod`; Podman Desktop pods.
 - **Volumes/networks list**. Rationale: useful for cleanup/debugging. Sources: Podman volume/network.
 - **Exec into container (shell)**. Rationale: high value, but needs terminal embedding. Sources: Podman `exec`, Podman Desktop terminal, ctop `e`, lazydocker attach.
-- **Persisted filters/sort/config**. Rationale: quality-of-life; ctop saves config. Source: ctop `S`.
+- **Persisted filters/sort/config**. [Done: 0.1.1, ~/.bloodpod.conf via std.sys.Host] Rationale: quality-of-life; ctop saves config. Source: ctop `S`.
 - **System tray status**. Rationale: quick access; Podman Desktop provides it, but optional for small app. Source: Podman Desktop README.
 
 ### Out-of-scope (for a small Blood desktop app)

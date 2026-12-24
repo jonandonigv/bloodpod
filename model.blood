@@ -20,6 +20,13 @@ pub struct FilterSort {
     sort_dir: SortDir = SortDir.Asc
 }
 
+@derive(std.Json, Eq) pub struct PodConfig {
+    filter: str = ""
+    state_filter: str = "All"
+    sort_key: str = "Name"
+    sort_dir: str = "Asc"
+}
+
 pub struct AppState {
     state: UiState = UiState.Idle
     selected: str = ""
@@ -32,6 +39,7 @@ pub struct AppState {
     auto_refresh_active: bool = false
     view_mode: ViewMode = ViewMode.None
     filter: FilterSort = FilterSort {}
+    config_loaded: bool = false
 }
 
 pub enum Msg { Refresh, Tick, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter }
