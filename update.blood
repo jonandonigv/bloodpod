@@ -81,7 +81,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
         }
         Msg.ViewLogs { id } => {
             let iid = id.clone()
-            let text = dummy_logs(iid.clone())
+            let text = podman_logs(iid.clone())
             s.view_mode = ViewMode.Logs { id: iid, text: text }
         }
         Msg.CloseView => {
