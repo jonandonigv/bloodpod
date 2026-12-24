@@ -158,6 +158,7 @@ fn podman_inspect(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     out.stdout.trim()
 }
 
+<<<<<<< HEAD
 fn podman_stats(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "stats")
@@ -169,6 +170,23 @@ fn podman_stats(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_metrics(id.clone()) }
     if out.stdout.is_empty() { return dummy_metrics(id.clone()) }
     out.stdout.trim()
+=======
+fn podman_images() -> str needs { std.sys.Process, std.sys.Host } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "images")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "json")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "no images", std.sys.Nonzero { .. } => return "no images" }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "no images" }
+    if out.stdout.is_empty() { return "no images" }
+    let parsed = try { std.json.decode<Vec<Image>>(out.stdout)? } catch { std.json.Bad { .. } => return "no images" }
+    if parsed.is_empty() { return "no images" }
+    let lines: Vec<str> = Vec.new()
+    for img in parsed {
+        lines.push("${img.Repository}:${img.Tag}  ${img.Id}  ${img.Size}")
+    }
+    std.text.join(lines, "\n")
+>>>>>>> origin/develop
 }
 
 fn config_path() -> str needs { std.sys.Host } {

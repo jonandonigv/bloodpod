@@ -30,6 +30,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                     ui.kit.badge(mut v, "ok", s.last_action.clone(), ui.kit.BadgeTone.Ok, THEME)
                 }
                 v.button("refresh", "Refresh", Msg.Refresh)
+                v.button("images", "Images", Msg.ViewImages)
             }
         }
         ui.kit.divider_h(mut v, "div", THEME)
@@ -202,6 +203,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                             v.text("instext", text, ins_st)
                         }
                     }
+<<<<<<< HEAD
                     ViewMode.Metrics { id, text } => {
                         ui.kit.card_toned(mut v, "metrics_panel", .Elevated, THEME) { mut v =>
                             v.row("metrics_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -211,6 +213,17 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                             ui.kit.divider_h(mut v, "metrics_div", THEME)
                             let met_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
                             v.text("mettext", text, met_st)
+=======
+                    ViewMode.Images { text } => {
+                        ui.kit.card_toned(mut v, "images_panel", .Elevated, THEME) { mut v =>
+                            v.row("images_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                                v.label("Images")
+                                v.button("close_images", "Close", Msg.CloseView)
+                            }
+                            ui.kit.divider_h(mut v, "images_div", THEME)
+                            let img_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
+                            v.text("imgtext", text, img_st)
+>>>>>>> origin/develop
                         }
                     }
                     ViewMode.None => {}
