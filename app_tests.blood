@@ -1,0 +1,61 @@
+namespace app
+
+test "ports_label empty" {
+    let ports: Vec<Port> = Vec.new()
+    assert ports_label(ports) == ""
+}
+
+test "ports_label one" {
+    let ports: Vec<Port> = Vec.new()
+    ports.push(Port { host_port: 8080u32, container_port: 80u32, protocol: "tcp" })
+    assert ports_label(ports) == "8080->80/tcp"
+}
+
+test "state_badge_tone running" {
+    assert state_badge_tone("running") == ui.kit.BadgeTone.Ok
+}
+
+test "dummy_containers count" {
+    let cs = dummy_containers()
+    assert cs.len() == 4u64
+}
+
+test "matches_filter all passes all" {
+    let cs = dummy_containers()
+    let fs = FilterSort {}
+    let count: u64 = 0
+    for c in cs {
+        if matches_filter(c, fs) { count = count + 1u64 }
+    }
+    assert count == 4u64
+}
+
+test "matches_filter text nginx" {
+    let cs = dummy_containers()
+    let fs = FilterSort {}
+    fs.filter_field.value = "nginx"
+    let count: u64 = 0
+    for c in cs {
+        if matches_filter(c, fs) { count = count + 1u64 }
+    }
+    assert count == 1u64
+}
+
+test "matches_filter state exited" {
+    let cs = dummy_containers()
+    let fs = FilterSort { state_filter: StateFilter.Exited, ..FilterSort {} }
+    let count: u64 = 0
+    for c in cs {
+        if matches_filter(c, fs) { count = count + 1u64 }
+    }
+    assert count == 1u64
+}
+
+test "filter_changed wraps" {
+    let fc = ui.FieldChange { operation: ui.FieldOperation.Type, selection: ui.FieldSelection {}, text: "x", time_ns: 0u64, basis: .None }
+    let m = filter_changed(fc)
+    match m {
+        Msg.FilterChange { change } => assert change.text == "x"
+        _ => assert false
+    }
+}
