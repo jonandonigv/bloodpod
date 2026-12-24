@@ -2,6 +2,21 @@
 
 A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 
+## Features
+
+- Podman liveness + container list (name, image, state, status, ports).
+- Container lifecycle: start, stop, restart, remove (with confirmation).
+- Container details, inspect, and logs panels.
+- Filter (text + state facet) and sort (name/state/image, asc/desc).
+- Empty-state CTAs: "Start Podman machine" and "Run sample container".
+- Auto-refresh every 5s.
+- Persisted filter/sort/config (`~/.bloodpod.conf`).
+
+## Requirements
+
+- Blood toolchain (`blood` CLI) — see `AGENTS.md`.
+- Podman (machine running) for real data; the app falls back gracefully when Podman is unavailable.
+
 ## Build
 
 ```
@@ -21,8 +36,25 @@ blood build
 blood test
 ```
 
+## Project layout
+
+- `model.blood` — data models, enums, `Msg`, `AppState`, `THEME`.
+- `data.blood` — Podman CLI wrappers and helpers.
+- `view.blood` — `draw`.
+- `update.blood` — `do_action`, `refresh`, `on`.
+- `main.blood` — `main`.
+- `app_tests.blood` — pure-function tests.
+- `docs/research/features.md` — feature roadmap and status.
+
 ## Status
 
-v0.1.0 is a UX-verification release: it uses dummy container data (4 containers)
-and does not yet shell out to the `podman` CLI. See `CHANGELOG.md` for details
-and `docs/research/features.md` for the feature roadmap.
+0.2.0 in progress: real Podman integration (container list + liveness landed; lifecycle/logs/inspect next). See `CHANGELOG.md`.
+
+## Contributing
+
+See `GITFLOW.md` for branching (`main` <- `develop` <- `feature/*`). Run `blood check && blood build && blood test` before committing.
+
+## License
+
+MIT — see `LICENSE`.
+EOF
