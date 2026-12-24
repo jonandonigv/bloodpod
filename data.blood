@@ -158,7 +158,6 @@ fn podman_inspect(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     out.stdout.trim()
 }
 
-<<<<<<< HEAD
 fn podman_stats(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "stats")
@@ -170,7 +169,8 @@ fn podman_stats(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_metrics(id.clone()) }
     if out.stdout.is_empty() { return dummy_metrics(id.clone()) }
     out.stdout.trim()
-=======
+}
+
 fn podman_images() -> str needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "images")
@@ -186,7 +186,6 @@ fn podman_images() -> str needs { std.sys.Process, std.sys.Host } {
         lines.push("${img.Repository}:${img.Tag}  ${img.Id}  ${img.Size}")
     }
     std.text.join(lines, "\n")
->>>>>>> origin/develop
 }
 
 fn config_path() -> str needs { std.sys.Host } {
