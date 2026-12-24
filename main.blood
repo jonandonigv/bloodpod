@@ -1,0 +1,7 @@
+namespace app
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemProcess } {
+        ui.app.run("bloodpod", 760.0, 520.0, AppState {}, draw, on)
+    }
+}
