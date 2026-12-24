@@ -3,6 +3,11 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - Unreleased
+
+### Added
+- Real Podman integration (slice 1): container list and liveness now shell out to `podman ps -a --format json` / `podman info` instead of dummy data. Falls back to dummy data on failure for now.
+
 ## [0.1.1] - 2026-12-24
 
 ### Added

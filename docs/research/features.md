@@ -49,7 +49,7 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 ## Prioritized features
 
 ### Must-have
-- **Container list with status** (name, image, state, ports). [Done] Rationale: core value of a manager; all four sources center on container listing. Sources: Podman `ps` (https://docs.podman.io/en/latest/Commands.html), Podman Desktop dashboard, lazydocker status view, ctop grid.
+- **Container list with status** (name, image, state, ports). [Done: dummy 0.1.x; real Podman in 0.2.0 slice 1] Rationale: core value of a manager; all four sources center on container listing. Sources: Podman `ps` (https://docs.podman.io/en/latest/Commands.html), Podman Desktop dashboard, lazydocker status view, ctop grid.
 - **Start/stop/restart/remove containers**. [Done: start/stop/restart/remove] Rationale: basic lifecycle; smallest useful control surface. Sources: Podman start/stop/restart/rm, Podman Desktop manage, lazydocker restart/remove.
 - **View container logs**. [Done] Rationale: first debugging step; available in all tools. Sources: Podman `logs`, Podman Desktop docs, lazydocker, ctop `l`.
 - **Refresh/reload state**. [Done] Rationale: state changes externally; prototype already implies refresh. Source: current desktop prototype (`Msg.Refresh`).

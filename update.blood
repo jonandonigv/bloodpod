@@ -41,14 +41,19 @@ fn do_action(mut s: AppState, id: str, verb: str) {
     s.last_updated = "refreshed"
 }
 
-fn refresh(mut s: AppState) needs { std.sys.Host } {
+fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process } {
     s.refresh_token = s.refresh_token + 1u64
     s.state = UiState.Loading
     s.action_error = ""
     s.last_action = ""
     s.view_mode = ViewMode.None
-    // Dummy data: simulate loading then populate
-    s.state = UiState.Running { containers: dummy_containers() }
+    // Real Podman integration (0.2.0 slice 1)
+    if !podman_available() {
+        s.state = UiState.Error { msg: "Podman isn't running" }
+        s.last_updated = "refreshed"
+        return
+    }
+    s.state = UiState.Running { containers: podman_containers() }
     if !s.config_loaded {
         match load_config() {
             Some(fs) => { s.filter = fs }
@@ -59,7 +64,7 @@ fn refresh(mut s: AppState) needs { std.sys.Host } {
     s.last_updated = "refreshed"
 }
 
-fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host } {
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process } {
     match move msg {
         Msg.Refresh => {
             refresh(mut s)

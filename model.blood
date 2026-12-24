@@ -5,6 +5,10 @@ namespace app
 
 @derive(std.Json, Eq) pub struct Container { Id: str, Names: Vec<str>, Image: str, State: str, Status: str, Ports: Vec<Port> }
 
+// Podman CLI JSON shapes (extra fields ignored by decoder)
+@derive(std.Json) pub struct PodmanPort { host_port: u32, container_port: u32, protocol: str }
+@derive(std.Json) pub struct PodmanContainer { Id: str, Names: Vec<str>, Image: str, State: str, Status: str, Ports: Vec<PodmanPort> }
+
 @derive(Eq) pub enum UiState { Idle, Loading, Running { containers: Vec<Container> }, Error { msg: str } }
 
 @derive(Eq) pub enum ViewMode { None, Logs { id: str, text: str }, Inspect { id: str, text: str } }
