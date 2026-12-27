@@ -12,6 +12,7 @@ A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 - Filter (text + state facet) and sort (name/state/image, asc/desc).
 - Empty-state CTAs: "Start Podman machine" and "Run sample container".
 - Auto-refresh every 5s.
+- macOS menu bar status item: online/offline dot, running container count, Show and Quit actions.
 - Persisted filter/sort/config (`~/.bloodpod.conf`).
 
 ## Requirements
@@ -50,7 +51,7 @@ blood test
 
 ## Status
 
-0.2.2 shipped: real Podman integration, launch prep, and embedded Podman exec terminal session. See `CHANGELOG.md`.
+0.2.3 shipped: macOS menu bar status item and Podman JSON parsing fix for containers without published ports. See `CHANGELOG.md`.
 
 ## Contributing
 

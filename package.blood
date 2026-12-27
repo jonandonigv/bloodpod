@@ -1,6 +1,6 @@
 Package {
     name: "desktop"
-    version: "0.2.2"
+    version: "0.2.3"
     entry: "app.main"
     caps: [.Process, .Env, .Stdio, .Fs, .Clock, .Net, .Tty, .Random, .Scheduler]
     deps: [
@@ -10,7 +10,15 @@ Package {
         Dep { name: "pty", source: .Blood, allow_ffi: true }
         Dep { name: "vt", source: .Blood, caps: [.Env] }
     ]
-    ffi: Ffi {}
+    ffi: .Some { value: Ffi {
+        symbols: ["bloodpod_tray_*"]
+        macos: Link {
+            c_sources: ["tray_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+        linux: Link { c_sources: ["tray_linux.c"] }
+    } }
     grants: [
         Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
