@@ -1,5 +1,60 @@
 namespace app
 
+fn draw_exec_panel(ex: ExecSession, mut v: ui.View<Msg>) {
+    let t = ui.kit.kit_theme(THEME)
+    ui.kit.card_toned(mut v, "terminal_panel", .Elevated, THEME) { mut v =>
+        v.row("terminal_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let cname: str = if ex.container_name.is_empty() { ex.container_id.clone() } else { ex.container_name.clone() }
+            v.label("Exec: ${cname}")
+            let phase_label: str = match ex.phase {
+                ExecPhase.Starting => "starting"
+                ExecPhase.Active => "active"
+                ExecPhase.Exiting => "exiting"
+                ExecPhase.Exited => "exited"
+                ExecPhase.Failed => "failed"
+            }
+            let phase_tone: ui.kit.BadgeTone = match ex.phase {
+                ExecPhase.Failed => ui.kit.BadgeTone.Danger
+                ExecPhase.Exited => ui.kit.BadgeTone.Neutral
+                _ => ui.kit.BadgeTone.Ok
+            }
+            ui.kit.badge(mut v, "exec_phase", phase_label, phase_tone, THEME)
+            let priv_tone: ui.kit.BadgeTone = if ex.privilege_warn {
+                ui.kit.BadgeTone.Warn
+            } else {
+                ui.kit.BadgeTone.Neutral
+            }
+            ui.kit.badge(mut v, "exec_priv", ex.privilege.clone(), priv_tone, THEME)
+            v.button("exec_paste", "Paste", Msg.ExecPaste)
+            let mirror_label: str = if ex.show_mirror { "Hide text mirror" } else { "Text mirror" }
+            v.button("exec_mirror", mirror_label, Msg.ExecToggleMirror)
+            v.button("exec_close", "Close session", Msg.ExecClose)
+        }
+        let info_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+        let shell_text: str = if ex.shell.is_empty() { "Shell: discovering…" } else { "Shell: ${ex.shell}" }
+        v.text("exec_info", "${shell_text} · ${ex.status_text}", info_st)
+        v.text("exec_policy", ex.detach_policy.clone(), info_st)
+        ui.kit.divider_h(mut v, "exec_div", THEME)
+        v.col("terminal_input", ui.Box { w: .Fill, h: .Fixed(232.0) }) { mut v =>
+            ui.terminal.view_pane(ex.pane, mut v)
+        }
+        v.on_input(|move ev| {
+            match input_event_to_term_input(move ev) {
+                .Some(input) => .Send(Msg.TerminalInput { input: input }),
+                .None => .Pass,
+            }
+        })
+        v.describe(0u8, ex.mirror_text.clone())
+        if ex.show_mirror {
+            ui.kit.divider_h(mut v, "mirror_div", THEME)
+            v.scroll("mirror_scroll", ui.Box { gap: 4.0, h: .Fixed(48.0) }) { mut v =>
+                let mst = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.text) })
+                v.text("mirror_text", ex.mirror_text.clone(), mst)
+            }
+        }
+    }
+}
+
 fn draw(s: AppState, mut v: ui.View<Msg>) {
     let t = ui.kit.kit_theme(THEME)
     v.col("root", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), h: .Fill }) { mut v =>
@@ -38,6 +93,9 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         }
         ui.kit.divider_h(mut v, "div", THEME)
         // Body
+        if s.exec is .Some(ex) {
+            draw_exec_panel(ex, mut v)
+        } else {
         match s.state {
             UiState.Idle => {
                 ui.kit.card_titled(mut v, "idle_card", "Ready", "Click Refresh to load containers.", .Elevated, THEME) { mut v =>
@@ -126,8 +184,9 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                             let is_confirming = s.confirm_remove == c.Id
                             ui.kit.card_toned(mut v, "row_${c.Id}", .Default, THEME) { mut v =>
                                 // Primary row: name + state badge
+                                let cname: str = std.text.join(c.Names, ", ")
                                 v.row("row_hdr_${c.Id}", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                                    v.label(std.text.join(c.Names, ", "))
+                                    v.label(cname.clone())
                                     ui.kit.badge(mut v, "st_${c.Id}", c.State.clone(), state_badge_tone(c.State), THEME)
                                     if is_working {
                                         let ws = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
@@ -149,6 +208,8 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                                         v.button("start_${c.Id}", "Start", Msg.Start { id: c.Id.clone() })
                                     }
                                     if c.State == "running" {
+                                        let ename: str = if cname.is_empty() { c.Id.clone() } else { cname.clone() }
+                                        v.button("exec_${c.Id}", "Exec", Msg.ExecOpen { id: c.Id.clone(), name: ename })
                                         v.button("stop_${c.Id}", "Stop", Msg.Stop { id: c.Id.clone() })
                                         v.button("restart_${c.Id}", "Restart", Msg.Restart { id: c.Id.clone() })
                                     }
@@ -242,6 +303,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                     ViewMode.None => {}
                 }
             }
+        }
         }
     }
 }

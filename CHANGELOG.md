@@ -3,6 +3,11 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Embedded Podman exec terminal session for running containers, with shell discovery, privilege indicator, bracketed paste, and screen-reader text mirror.
+
 ## [0.2.1] - 2026-12-27
 
 ### Added

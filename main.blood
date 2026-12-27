@@ -1,9 +1,110 @@
 namespace app
 
+fn run_ui_loop(
+    mut r: ui.app.Runner<ui.app.Main, Msg>,
+    mut s: AppState,
+) -> u8 needs { ui.WindowHost, std.sys.Host, std.sys.Process, std.sys.Clock } {
+    let opened = false
+    let clean: bool = true
+    defer { if !clean { r.abort_turn() } }
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, "bloodpod", 760.0, 520.0)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
+}
+
+fn cleanup_state(move s: AppState) {
+    let AppState { exec_commands, exec_events, .. } = move s
+    if move exec_commands is .Some(sink) {
+        std.sync.Sink.release<TerminalCommand>(move sink)
+    }
+    if move exec_events is .Some(ch) {
+        std.sync.Channel.release<TerminalEvent>(move ch)
+    }
+}
+
+fn run_app() -> u8 needs {
+    ui.WindowHost,
+    std.tasks.Tasks,
+    std.sys.Host,
+    std.sys.Process,
+    std.sys.Clock,
+    pty.PtySys,
+    std.os.Libc,
+} {
+    let commands_ch: std.sync.Channel<TerminalCommand> = std.sync.Channel.new<TerminalCommand>(0u64)
+    let commands_sink: std.sync.Sink<TerminalCommand> = commands_ch.sink()
+    let events_ch: std.sync.Channel<TerminalEvent> = std.sync.Channel.new<TerminalEvent>(0u64)
+    let events_sink: std.sync.Sink<TerminalEvent> = events_ch.sink()
+    let cancel: std.tasks.CancelSource = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move cancel)
+    let state: AppState = AppState {
+        exec_commands: Option.Some(move commands_sink),
+        exec_events: Option.Some(move events_ch),
+    }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s: AppState = move state
+    let code: u8 = scope {
+        let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+            terminal_worker(cancel, commands_ch, events_sink)
+        }
+        let ui_code: u8 = run_ui_loop(mut r, mut s)
+        cancel.cancel()
+        std.tasks.Task.join_ok<()>(move worker)
+        ui_code
+    }
+    cleanup_state(move s)
+    std.sync.Channel.release<TerminalCommand>(move commands_ch)
+    std.sync.Sink.release<TerminalEvent>(move events_sink)
+    code
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.Host } {
-        provide { std.sys.SystemProcess } {
-            ui.app.run("bloodpod", 760.0, 520.0, AppState {}, draw, on)
+        provide { std.sys.SystemProcess, pty.PtySys, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
+            run_app()
         }
     }
 }
