@@ -61,7 +61,7 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 - **Image list** (list only). [Done: 0.2.0] Sources: Podman images; Podman Desktop images. (pull/remove deferred)
 - **Pods list** (list only). [Done: 0.2.0] Sources: Podman `pod`. (manage deferred)
 - **Volumes/networks list**. [Done: 0.2.0] Sources: Podman volume/network.
-- **Exec into container (shell)**. Rationale: high value, but needs terminal embedding. Sources: Podman `exec`, Podman Desktop terminal, ctop `e`, lazydocker attach.
+- **Exec into container (shell)**. [Done: 0.2.2, embedded PTY exec with shell discovery and text mirror] Rationale: high value, but needs terminal embedding. Sources: Podman `exec`, Podman Desktop terminal, ctop `e`, lazydocker attach.
 - **Persisted filters/sort/config**. [Done: 0.1.1, ~/.bloodpod.conf via std.sys.Host] Rationale: quality-of-life; ctop saves config. Source: ctop `S`.
 - **System tray status**. Rationale: quick access; Podman Desktop provides it, but optional for small app. Source: Podman Desktop README.
 
