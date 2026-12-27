@@ -1,6 +1,6 @@
 Package {
     name: "desktop"
-    version: "0.2.2"
+    version: "0.2.3"
     entry: "app.main"
     caps: [.Process, .Env, .Stdio, .Fs, .Clock, .Net, .Tty, .Random, .Scheduler]
     deps: [

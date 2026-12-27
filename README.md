@@ -51,7 +51,7 @@ blood test
 
 ## Status
 
-0.2.2 shipped: real Podman integration, launch prep, and embedded Podman exec terminal session. See `CHANGELOG.md`.
+0.2.3 shipped: macOS menu bar status item and Podman JSON parsing fix for containers without published ports. See `CHANGELOG.md`.
 
 ## Contributing
 
