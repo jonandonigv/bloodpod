@@ -2,6 +2,8 @@
 
 A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 
+![bloodpod screenshot](docs/screenshots/bloodpod.png)
+
 ## Features
 
 - Podman liveness + container list (name, image, state, status, ports).
