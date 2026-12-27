@@ -44,7 +44,191 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process } {
     s.last_updated = "refreshed"
 }
 
-fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process } {
+fn send_command(s: AppState, move cmd: TerminalCommand) {
+    if s.exec_commands is .Some(sink) {
+        let _ = sink.try_send(move cmd)
+    }
+}
+
+fn process_pane_actions(s: AppState, seq: u64, move actions: Vec<ui.terminal.PaneAction>) -> bool {
+    let want_paste: bool = false
+    for act in move actions {
+        match move act {
+            .SendBytes(bytes) => {
+                let payload: Vec<u8> = bytes.view_of().to_vec()
+                send_command(s, TerminalCommand.Input { session: seq, bytes: payload })
+            }
+            .ResizePty { size, pixels: _ } => {
+                send_command(s, TerminalCommand.Resize { session: seq, rows: size.rows, cols: size.cols })
+            }
+            .RequestPaste => {
+                want_paste = true
+            }
+            _ => {}
+        }
+    }
+    want_paste
+}
+
+fn apply_event(
+    mut ex: ExecSession,
+    ev: TerminalEvent,
+    now_ns: u64,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) {
+    match ev {
+        TerminalEvent.Starting { session } => {
+            if session == ex.seq {
+                ex.phase = ExecPhase.Starting
+                ex.status_text = "starting shell…"
+            }
+        }
+        TerminalEvent.Started { session, shell, privilege, privileged } => {
+            if session == ex.seq {
+                let warn: bool = privilege_warn_from_label(privilege, privileged)
+                ex.phase = ExecPhase.Active
+                ex.shell = shell.clone()
+                ex.privilege = privilege.clone()
+                ex.privilege_warn = warn
+                ex.status_text = "shell ready"
+            }
+        }
+        TerminalEvent.Output { session, bytes } => {
+            if session == ex.seq {
+                feed_exec_output(mut ex, bytes.view_of(), now_ns, mut actions)
+            }
+        }
+        TerminalEvent.Exited { session, summary, failed } => {
+            if session == ex.seq {
+                ex.phase = if failed { ExecPhase.Failed } else { ExecPhase.Exited }
+                ex.status_text = summary.clone()
+            }
+        }
+        TerminalEvent.Failed { session, message } => {
+            if session == ex.seq {
+                ex.phase = ExecPhase.Failed
+                ex.status_text = message.clone()
+            }
+        }
+    }
+}
+
+fn apply_pane_input_ex(
+    mut ex: ExecSession,
+    move input: ui.terminal.PaneInput,
+    now_ns: u64,
+    s: AppState,
+) -> bool {
+    let live: bool = ex.phase is ExecPhase.Starting || ex.phase is ExecPhase.Active
+    if !live {
+        return false
+    }
+    let seq: u64 = ex.seq
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+    ex.pane.handle_input(input, now_ns, mut actions)
+    process_pane_actions(s, seq, move actions)
+}
+
+fn apply_pane_input(mut s: AppState, move input: ui.terminal.PaneInput) needs { std.sys.Clock, std.sys.Host, std.sys.Process } {
+    let now: u64 = std.sys.Clock.now()
+    let placeholder: Option<ExecSession> = Option.None
+    let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
+    let want_paste: bool = false
+    let next_opt: Option<ExecSession> = match move taken {
+        .Some(ex) => {
+            want_paste = apply_pane_input_ex(mut ex, move input, now, s)
+            Option.Some(move ex)
+        }
+        .None => Option.None
+    }
+    s.exec = move next_opt
+    if want_paste {
+        paste_to_exec(mut s)
+    }
+}
+
+fn paste_to_exec(mut s: AppState) needs { std.sys.Clock, std.sys.Host, std.sys.Process } {
+    let text: str = read_clipboard()
+    if text.is_empty() {
+        return
+    }
+    apply_pane_input(mut s, ui.terminal.PaneInput.Paste(text))
+}
+
+fn handle_terminal_input(mut s: AppState, move input: TermInput) needs { std.sys.Clock, std.sys.Host, std.sys.Process } {
+    if term_input_paste_shortcut(input) {
+        let text: str = read_clipboard()
+        if !text.is_empty() {
+            apply_pane_input(mut s, ui.terminal.PaneInput.Paste(text))
+        }
+        return
+    }
+    let now: u64 = std.sys.Clock.now()
+    let placeholder: Option<ExecSession> = Option.None
+    let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
+    let want_paste: bool = false
+    let next_opt: Option<ExecSession> = match move taken {
+        .Some(ex) => {
+            let live: bool = ex.phase is ExecPhase.Starting || ex.phase is ExecPhase.Active
+            if live {
+                let seq: u64 = ex.seq
+                let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+                let size: vt.GridSize = vt.GridSize.new(ex.rows, ex.cols)
+                let metrics: ui.terminal.CellMetrics = ex.metrics
+                if term_input_to_pane(metrics, size, move input) is .Some(pi) {
+                    ex.pane.handle_input(pi, now, mut actions)
+                }
+                want_paste = process_pane_actions(s, seq, move actions)
+            }
+            Option.Some(move ex)
+        }
+        .None => Option.None
+    }
+    s.exec = move next_opt
+    if want_paste {
+        paste_to_exec(mut s)
+    }
+}
+
+fn exec_poll(mut s: AppState) needs { std.sys.Clock, std.sys.Host, std.sys.Process } {
+    let now: u64 = std.sys.Clock.now()
+    let placeholder: Option<ExecSession> = Option.None
+    let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
+    let want_paste: bool = false
+    let next_opt: Option<ExecSession> = match move taken {
+        .Some(ex) => {
+            let seq: u64 = ex.seq
+            let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+            let drained: u64 = 0u64
+            let keep_going: bool = true
+            while keep_going && drained < 64u64 {
+                if s.exec_events is .Some(ch) {
+                    let recv_res: std.Result<TerminalEvent, std.sync.TryRecvError> = ch.try_recv()
+                    match move recv_res {
+                        .Ok(ev) => {
+                            drained += 1u64
+                            apply_event(mut ex, ev, now, mut actions)
+                        }
+                        .Err(.Empty) => { keep_going = false }
+                        .Err(.Closed) => { keep_going = false }
+                    }
+                } else {
+                    keep_going = false
+                }
+            }
+            ex.pane.tick(now, mut actions)
+            want_paste = process_pane_actions(s, seq, move actions)
+            Option.Some(move ex)
+        }
+        .None => Option.None
+    }
+    s.exec = move next_opt
+    if want_paste {
+        paste_to_exec(mut s)
+    }
+}
+
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process, std.sys.Clock } {
     match move msg {
         Msg.Refresh => {
             refresh(mut s)
@@ -153,6 +337,63 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
                 s.auto_refresh_active = true
                 cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
             }
+        }
+        Msg.ExecOpen { id, name } => {
+            if s.exec is .Some(old) {
+                send_command(s, TerminalCommand.Close { session: old.seq })
+            }
+            s.exec_seq = s.exec_seq + 1u64
+            let session: ExecSession = new_exec_session(s.exec_seq, id.clone(), name.clone())
+            s.exec = Option.Some(move session)
+            send_command(s, TerminalCommand.Open {
+                session: s.exec_seq,
+                container_id: id,
+                container_name: name,
+                rows: EXEC_ROWS,
+                cols: EXEC_COLS,
+            })
+            if !s.exec_poll_active {
+                s.exec_poll_active = true
+                cmds.after(exec_poll_interval(), Msg.ExecPoll)
+            }
+            cmds.focus(ui.key("root").child("terminal_panel").child("terminal_input"))
+        }
+        Msg.ExecClose => {
+            if s.exec is .Some(ex) {
+                send_command(s, TerminalCommand.Close { session: ex.seq })
+            }
+            s.exec = Option.None
+        }
+        Msg.ExecPoll => {
+            s.exec_poll_active = false
+            exec_poll(mut s)
+            let live: bool = if s.exec is .Some(ex) {
+                ex.phase is ExecPhase.Starting || ex.phase is ExecPhase.Active
+            } else {
+                false
+            }
+            if live {
+                s.exec_poll_active = true
+                cmds.after(exec_poll_interval(), Msg.ExecPoll)
+            }
+        }
+        Msg.ExecPaste => {
+            paste_to_exec(mut s)
+        }
+        Msg.ExecToggleMirror => {
+            let placeholder: Option<ExecSession> = Option.None
+            let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
+            let next_opt: Option<ExecSession> = match move taken {
+                .Some(ex) => {
+                    ex.show_mirror = !ex.show_mirror
+                    Option.Some(move ex)
+                }
+                .None => Option.None
+            }
+            s.exec = move next_opt
+        }
+        Msg.TerminalInput { input } => {
+            handle_terminal_input(mut s, move input)
         }
     }
 }

@@ -1,0 +1,713 @@
+namespace app
+
+pub const EXEC_DETACH_POLICY: str = "Closing this panel ends the exec session; the container keeps running."
+
+const EXEC_ROWS: u64 = 12u64
+const EXEC_COLS: u64 = 78u64
+const EXEC_MIRROR_ROWS: u64 = 100u64
+const EXEC_POLL_NS: i64 = 16_000_000i64
+
+pub fn new_exec_session(seq: u64, id: str, name: str) -> ExecSession {
+    let metrics: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
+    let rows: u64 = EXEC_ROWS
+    let cols: u64 = EXEC_COLS
+    let pane: ui.terminal.PaneState = ui.terminal.PaneState.new(rows, cols, .Dark)
+    let mirror: vt.Terminal = vt.Terminal.new(rows, cols)
+    ExecSession {
+        seq,
+        container_id: id.clone(),
+        container_name: name.clone(),
+        shell: "",
+        privilege: "checking Podman privilege…",
+        privilege_warn: false,
+        phase: ExecPhase.Starting,
+        status_text: "starting shell…",
+        pane,
+        mirror,
+        mirror_text: "",
+        metrics,
+        rows,
+        cols,
+        show_mirror: false,
+        detach_policy: EXEC_DETACH_POLICY.clone(),
+    }
+}
+
+pub fn exec_poll_interval() -> std.time.Duration {
+    std.time.Duration { ns: EXEC_POLL_NS }
+}
+
+pub fn feed_exec_output(
+    mut ex: ExecSession,
+    bytes: [u8],
+    now_ns: u64,
+    mut actions: Vec<ui.terminal.PaneAction>,
+) {
+    ex.pane.feed(bytes, now_ns, mut actions)
+    ex.mirror.feed(bytes)
+    ex.mirror_text = ex.mirror.format_plain(EXEC_MIRROR_ROWS)
+}
+
+pub fn shell_candidate(index: u64) -> str {
+    match index {
+        0u64 => "/bin/sh"
+        1u64 => "/bin/bash"
+        2u64 => "/bin/ash"
+        3u64 => "/usr/bin/sh"
+        4u64 => "/usr/bin/bash"
+        _ => ""
+    }
+}
+
+pub fn shell_candidates() -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < 5u64 {
+        out.push(shell_candidate(i))
+        i += 1u64
+    }
+    out
+}
+
+pub fn exec_argv(container_id: str, shell: str) -> Vec<str> {
+    let args: Vec<str> = Vec.new()
+    args.push("exec")
+    args.push("-i")
+    args.push("-t")
+    args.push("-e")
+    args.push("TERM=xterm-256color")
+    args.push("--detach-keys=")
+    args.push(container_id.clone())
+    args.push(shell.clone())
+    args
+}
+
+pub fn distroless_message(container_name: str) -> str {
+    let name: str = if container_name.is_empty() { "container" } else { container_name.clone() }
+    "No usable shell in ${name}: the image may be distroless or have no /bin/sh. Tried /bin/sh, /bin/bash, /bin/ash, /usr/bin/sh, /usr/bin/bash."
+}
+
+pub fn is_root_user(user: str) -> bool {
+    let u: str = user.trim()
+    u.is_empty()
+        || u == "0"
+        || u == "root"
+        || u.starts_with("0:")
+        || u.starts_with("root:")
+}
+
+pub fn privilege_label(rootless: Option<bool>, user: str, privileged: bool) -> str {
+    let base: str = match rootless {
+        .Some(true) => "rootless Podman",
+        .Some(false) => "rootful Podman",
+        .None => "Podman mode unknown",
+    }
+    let label: str = if rootless is .None {
+        base
+    } else if is_root_user(user) {
+        "${base} · root in container"
+    } else {
+        let who: str = user.trim()
+        "${base} · user ${who}"
+    }
+    if privileged {
+        label = "${label} · privileged"
+    }
+    label
+}
+
+pub fn privilege_warn(rootless: Option<bool>, user: str, privileged: bool) -> bool {
+    privileged || is_root_user(user) || rootless is .None
+}
+
+pub fn privilege_warn_from_label(label: str, privileged: bool) -> bool {
+    privileged
+        || label.contains("root in container")
+        || label.contains("Podman mode unknown")
+}
+
+pub fn exit_summary(status: pty.ExitStatus) -> (str, bool) {
+    match status {
+        .Exited(code) => {
+            if code == 0u32 {
+                ("exited cleanly (0)", false)
+            } else {
+                ("exited with code ${code}", true)
+            }
+        }
+        .Signaled(sig) => ("terminated by signal ${sig}", true)
+        .Unknown => ("exit status unknown", true)
+    }
+}
+
+pub fn ui_button_to_vt(button: ui.Button) -> vt.MouseButton {
+    match button {
+        ui.Button.Left => vt.MouseButton.Left
+        ui.Button.Right => vt.MouseButton.Right
+        ui.Button.Middle => vt.MouseButton.Middle
+    }
+}
+
+pub fn ui_key_to_vt(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        ui.KeyIn.Tab => .Some(vt.Key.Tab)
+        ui.KeyIn.Enter => .Some(vt.Key.Enter)
+        ui.KeyIn.Escape => .Some(vt.Key.Escape)
+        ui.KeyIn.Backspace => .Some(vt.Key.Backspace)
+        ui.KeyIn.Space => .Some(vt.Key.Char(32u32))
+        ui.KeyIn.Delete => .Some(vt.Key.Delete)
+        ui.KeyIn.Home => .Some(vt.Key.Home)
+        ui.KeyIn.End => .Some(vt.Key.End)
+        ui.KeyIn.PageUp => .Some(vt.Key.PageUp)
+        ui.KeyIn.PageDown => .Some(vt.Key.PageDown)
+        ui.KeyIn.Left => .Some(vt.Key.Left)
+        ui.KeyIn.Right => .Some(vt.Key.Right)
+        ui.KeyIn.Up => .Some(vt.Key.Up)
+        ui.KeyIn.Down => .Some(vt.Key.Down)
+        ui.KeyIn.F { n } => .Some(vt.Key.F(n))
+        ui.KeyIn.Char { ch } => .Some(vt.Key.Char(ch))
+        ui.KeyIn.Hotkey { .. } => .None
+    }
+}
+
+pub fn is_paste_shortcut(key: ui.KeyIn, mods_bits: u16) -> bool {
+    let b: u8 = mods_bits.to_u8()
+    let other: u8 = ui.tokens.MOD_SHIFT | ui.tokens.MOD_CTRL | ui.tokens.MOD_ALT
+    let cmd_only: bool = (b & ui.tokens.MOD_SUPER) != 0u8 && (b & other) == 0u8
+    let ctrl_shift: bool = (b & (ui.tokens.MOD_CTRL | ui.tokens.MOD_SHIFT)) == (ui.tokens.MOD_CTRL | ui.tokens.MOD_SHIFT)
+        && (b & (ui.tokens.MOD_SUPER | ui.tokens.MOD_ALT)) == 0u8
+    match key {
+        ui.KeyIn.Char { ch } => (ch == 118u32 || ch == 86u32) && (cmd_only || ctrl_shift),
+        _ => false,
+    }
+}
+
+pub fn term_input_paste_shortcut(input: TermInput) -> bool {
+    match input {
+        .Key { key, mods, repeat: _ } => is_paste_shortcut(key, ui.mods_to_bits(mods)),
+        _ => false,
+    }
+}
+
+pub fn wheel_delta_lines(dy: f32, precise: bool) -> i64 {
+    if !std.f32.is_finite(dy) || dy == 0.0 {
+        return 0i64
+    }
+    let step: f32 = if precise { 18.0 } else { 40.0 }
+    let mag: f32 = std.f32.abs(dy) / step
+    if !precise {
+        mag = mag * 3.0
+    }
+    if !(mag > 0.0) {
+        return 0i64
+    }
+    let lines: i64 = 1i64
+    if mag >= 1.0 {
+        let rounded: f32 = std.f32.round(mag)
+        lines = if rounded >= 1.0 { rounded.to_i64() } else { 1i64 }
+    }
+    if dy > 0.0 { 0i64 - lines } else { lines }
+}
+
+pub fn term_input_to_pane(
+    metrics: ui.terminal.CellMetrics,
+    size: vt.GridSize,
+    move input: TermInput,
+) -> Option<ui.terminal.PaneInput> {
+    match move input {
+        TermInput.Key { key, mods, repeat } => {
+            let bits: u16 = ui.mods_to_bits(mods)
+            let chord_mask: u8 = ui.tokens.MOD_CTRL | ui.tokens.MOD_ALT | ui.tokens.MOD_SUPER
+            let has_chord: bool = (bits.to_u8() & chord_mask) != 0u8
+            let is_char: bool = match key {
+                ui.KeyIn.Char { .. } => true,
+                _ => false
+            }
+            if is_char && !has_chord {
+                return .None
+            }
+            let .Some(vt_key) = ui_key_to_vt(key) else {
+                return .None
+            }
+            let km: vt.KeyMods = vt.KeyMods.from_ui_bits(bits.to_u8())
+            let action: vt.KeyAction = if repeat { vt.KeyAction.Repeat } else { vt.KeyAction.Press }
+            let is_space: bool = match key {
+                ui.KeyIn.Space => true,
+                _ => false
+            }
+            let text: str = if is_space && !has_chord { " " } else { "" }
+            .Some(ui.terminal.PaneInput.Key(vt.KeyEvent {
+                key: vt_key,
+                mods: km,
+                action,
+                text: text.clone(),
+                shifted_key: .None,
+                base_layout_key: .None,
+            }))
+        }
+        TermInput.Text { text, repeat } => {
+            .Some(ui.terminal.PaneInput.Commit { text, composed: false, repeat })
+        }
+        TermInput.PointerDown { button, x, y, clicks, mods } => {
+            let (col, row) = metrics.hit_cell(x, y, size)
+            let kind: ui.terminal.ClickKind = if clicks >= 3u32 {
+                ui.terminal.ClickKind.Triple
+            } else if clicks == 2u32 {
+                ui.terminal.ClickKind.Double
+            } else {
+                ui.terminal.ClickKind.Single
+            }
+            let km: vt.KeyMods = vt.KeyMods.from_ui_bits(ui.mods_to_bits(mods).to_u8())
+            .Some(ui.terminal.PaneInput.PointerDown {
+                button: ui_button_to_vt(button),
+                col,
+                row,
+                x_pt: x,
+                y_pt: y,
+                clicks: kind,
+                mods: km,
+            })
+        }
+        TermInput.PointerUp { button, x, y, mods } => {
+            let (col, row) = metrics.hit_cell(x, y, size)
+            let km: vt.KeyMods = vt.KeyMods.from_ui_bits(ui.mods_to_bits(mods).to_u8())
+            .Some(ui.terminal.PaneInput.PointerUp {
+                button: ui_button_to_vt(button),
+                col,
+                row,
+                x_pt: x,
+                y_pt: y,
+                mods: km,
+            })
+        }
+        TermInput.PointerMove { x, y, mods } => {
+            let (col, row) = metrics.hit_cell(x, y, size)
+            let km: vt.KeyMods = vt.KeyMods.from_ui_bits(ui.mods_to_bits(mods).to_u8())
+            .Some(ui.terminal.PaneInput.PointerMove {
+                col,
+                row,
+                x_pt: x,
+                y_pt: y,
+                mods: km,
+            })
+        }
+        TermInput.Wheel { dx: _, dy, precise, mods } => {
+            let delta_lines: i64 = wheel_delta_lines(dy, precise)
+            if delta_lines == 0i64 {
+                return .None
+            }
+            let (col, row) = metrics.hit_cell(0.0, 0.0, size)
+            let km: vt.KeyMods = vt.KeyMods.from_ui_bits(ui.mods_to_bits(mods).to_u8())
+            .Some(ui.terminal.PaneInput.Scroll {
+                delta_lines,
+                mods: km,
+                col,
+                row,
+                x_pt: 0.0,
+                y_pt: 0.0,
+            })
+        }
+        TermInput.Focus { focused } => .Some(ui.terminal.PaneInput.Focus(focused)),
+    }
+}
+
+pub fn input_event_to_term_input(move ev: ui.InputEvent) -> Option<TermInput> {
+    let x: f32 = ev.x
+    let y: f32 = ev.y
+    let mods: ui.Mods = ev.mods
+    match move ev.kind {
+        ui.InputKind.Key { key, repeat } => .Some(TermInput.Key { key, mods, repeat }),
+        ui.InputKind.Text { text } => .Some(TermInput.Text { text, repeat: false }),
+        ui.InputKind.Down { button, clicks } => .Some(TermInput.PointerDown { button, x, y, clicks, mods }),
+        ui.InputKind.Up { button } => .Some(TermInput.PointerUp { button, x, y, mods }),
+        ui.InputKind.Move => .Some(TermInput.PointerMove { x, y, mods }),
+        ui.InputKind.Wheel { dx, dy, precise } => .Some(TermInput.Wheel { dx, dy, precise, mods }),
+        ui.InputKind.Focus => .Some(TermInput.Focus { focused: true }),
+        ui.InputKind.Blur => .Some(TermInput.Focus { focused: false }),
+        _ => .None,
+    }
+}
+
+pub fn read_clipboard() -> str needs { std.sys.Process, std.sys.Host } {
+    if std.os.target_os() != 1u8 {
+        return ""
+    }
+    let cmd = std.sys.command("pbpaste")
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return "",
+        std.sys.Nonzero { .. } => return "",
+    }
+    if out.status is std.sys.Exit.Code { code: 0 } {
+        out.stdout
+    } else {
+        ""
+    }
+}
+
+enum WorkerFlow {
+    Idle
+    Open { session: u64, container_id: str, container_name: str, rows: u64, cols: u64 }
+    Exit
+}
+
+fn probe_shell(container_id: str, candidate: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "exec")
+    std.sys.arg(mut cmd, container_id)
+    std.sys.arg(mut cmd, candidate)
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "exit 0")
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+        std.sys.Nonzero { .. } => return false,
+    }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn find_shell(container_id: str) -> Option<str> needs { std.sys.Process } {
+    let i: u64 = 0u64
+    while i < 5u64 {
+        let candidate: str = shell_candidate(i)
+        if probe_shell(container_id, candidate) {
+            return .Some(candidate)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+fn probe_rootless() -> Option<bool> needs { std.sys.Process } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "info")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "{{.Host.Security.Rootless}}")
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return .None,
+        std.sys.Nonzero { .. } => return .None,
+    }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) {
+        return .None
+    }
+    let text: str = out.stdout.trim()
+    if text == "true" || text == "1" {
+        .Some(true)
+    } else if text == "false" || text == "0" {
+        .Some(false)
+    } else {
+        .None
+    }
+}
+
+fn probe_privilege(container_id: str) -> (Option<bool>, str, bool) needs { std.sys.Process } {
+    let rootless: Option<bool> = probe_rootless()
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "inspect")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "{{.Config.User}}|{{.HostConfig.Privileged}}")
+    std.sys.arg(mut cmd, container_id)
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return (rootless, "", false),
+        std.sys.Nonzero { .. } => return (rootless, "", false),
+    }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) {
+        return (rootless, "", false)
+    }
+    let text: str = out.stdout.trim()
+    let parts: Vec<str> = std.text.split(text, "|")
+    if parts.len() < 2u64 {
+        return (rootless, "", false)
+    }
+    let user: str = parts[0u64].trim()
+    let privileged_text: str = parts[1u64].trim()
+    let privileged: bool = privileged_text == "true" || privileged_text == "1"
+    (rootless, user, privileged)
+}
+
+fn spawn_podman_exec(
+    container_id: str,
+    shell: str,
+    rows: u64,
+    cols: u64,
+) -> std.Result<ui.terminal.LocalSession, str> needs { pty.PtySys, std.os.Libc } {
+    let argv: Vec<str> = exec_argv(container_id, shell)
+    let size: vt.GridSize = vt.GridSize.new(rows, cols)
+    try {
+        let local: ui.terminal.LocalSession = ui.terminal.LocalSession.spawn(
+            "podman",
+            argv.view_of(),
+            "",
+            size,
+            .None,
+        )?
+        std.Result.Ok(move local)
+    } catch {
+        std.sys.IoError { kind, path } => {
+            let err: std.sys.IoError = std.sys.IoError { kind, path }
+            std.Result.Err(std.text.concat("podman exec failed to start: ", std.text.show(err)))
+        }
+    }
+}
+
+fn finish_kill(
+    session: u64,
+    move local: ui.terminal.LocalSession,
+    events: std.sync.Sink<TerminalEvent>,
+    move flow: WorkerFlow,
+    override_summary: str,
+    override_failed: bool,
+) -> WorkerFlow needs { pty.PtySys, std.os.Libc } {
+    let status: pty.ExitStatus = ui.terminal.LocalSession.kill_and_close(move local)
+    let summary: str = override_summary.clone()
+    let failed: bool = override_failed
+    if summary.is_empty() {
+        let (computed_summary, computed_failed) = exit_summary(status)
+        summary = computed_summary
+        failed = computed_failed
+    }
+    let _ = events.try_send(TerminalEvent.Exited { session, summary, failed })
+    flow
+}
+
+fn finish_natural(
+    session: u64,
+    move local: ui.terminal.LocalSession,
+    events: std.sync.Sink<TerminalEvent>,
+    move flow: WorkerFlow,
+) -> WorkerFlow needs { pty.PtySys, std.os.Libc } {
+    let status: pty.ExitStatus = ui.terminal.LocalSession.close(move local)
+    let (summary, failed) = exit_summary(status)
+    let _ = events.try_send(TerminalEvent.Exited { session, summary, failed })
+    flow
+}
+
+fn fail_session(
+    session: u64,
+    move local: ui.terminal.LocalSession,
+    events: std.sync.Sink<TerminalEvent>,
+    message: str,
+    move flow: WorkerFlow,
+) -> WorkerFlow needs { pty.PtySys, std.os.Libc } {
+    let _ = events.try_send(TerminalEvent.Failed { session, message: message.clone() })
+    let _ = ui.terminal.LocalSession.kill_and_close(move local)
+    flow
+}
+
+fn serve_session(
+    session: u64,
+    move local: ui.terminal.LocalSession,
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<TerminalCommand>,
+    events: std.sync.Sink<TerminalEvent>,
+) -> WorkerFlow needs { std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        if cancel.is_cancelled() {
+            return finish_kill(session, move local, events, move WorkerFlow.Exit, "", false)
+        }
+        let draining: bool = true
+        while draining {
+            let recv_res: std.Result<TerminalCommand, std.sync.TryRecvError> = commands.try_recv()
+            match move recv_res {
+                .Ok(cmd) => {
+                    match cmd {
+                        .Input { session: cid, bytes } => {
+                            if cid == session {
+                                let res: std.Result<u64, str> = try {
+                                    std.Result.Ok(local.send(bytes.view_of())?)
+                                } catch {
+                                    std.sys.IoError { kind, path } => {
+                                        let err: std.sys.IoError = std.sys.IoError { kind, path }
+                                        std.Result.Err(std.text.show(err))
+                                    }
+                                }
+                                match move res {
+                                    .Ok(_) => {}
+                                    .Err(msg) => return fail_session(session, move local, events, msg, move WorkerFlow.Idle),
+                                }
+                            }
+                        }
+                        .Resize { session: cid, rows, cols } => {
+                            if cid == session {
+                                let res: std.Result<(), str> = try {
+                                    local.resize(vt.GridSize.new(rows, cols), .None)?
+                                    std.Result.Ok(())
+                                } catch {
+                                    std.sys.IoError { kind, path } => {
+                                        let err: std.sys.IoError = std.sys.IoError { kind, path }
+                                        std.Result.Err(std.text.show(err))
+                                    }
+                                }
+                                match move res {
+                                    .Ok(_) => {}
+                                    .Err(msg) => return fail_session(session, move local, events, msg, move WorkerFlow.Idle),
+                                }
+                            }
+                        }
+                        .Close { session: cid } => {
+                            if cid == session {
+                                return finish_kill(session, move local, events, move WorkerFlow.Idle, "session closed", false)
+                            }
+                        }
+                        .Open { session: new_session, container_id, container_name, rows, cols } => {
+                            return finish_kill(
+                                session,
+                                move local,
+                                events,
+                                move WorkerFlow.Open {
+                                    session: new_session,
+                                    container_id: container_id.clone(),
+                                    container_name: container_name.clone(),
+                                    rows,
+                                    cols,
+                                },
+                                "",
+                                false,
+                            )
+                        }
+                    }
+                }
+                .Err(.Empty) => { draining = false }
+                .Err(.Closed) => {
+                    return finish_kill(session, move local, events, move WorkerFlow.Exit, "", false)
+                }
+            }
+        }
+        if ui.terminal.LocalSession.has_pending_tx(local) {
+            let res: std.Result<u64, str> = try {
+                std.Result.Ok(local.flush_tx()?)
+            } catch {
+                std.sys.IoError { kind, path } => {
+                    let err: std.sys.IoError = std.sys.IoError { kind, path }
+                    std.Result.Err(std.text.show(err))
+                }
+            }
+            match move res {
+                .Ok(_) => {}
+                .Err(msg) => return fail_session(session, move local, events, msg, move WorkerFlow.Idle),
+            }
+        }
+        let ready: bool = if std.os.target_os() >= 2u8 {
+            true
+        } else {
+            ui.terminal.LocalSession.wait_readable(local, 4i32)
+        }
+        if ready {
+            let res: std.Result<ui.terminal.PollRead, str> = try {
+                std.Result.Ok(local.poll_read(mut out)?)
+            } catch {
+                std.sys.IoError { kind, path } => {
+                    let err: std.sys.IoError = std.sys.IoError { kind, path }
+                    std.Result.Err(std.text.show(err))
+                }
+            }
+            match move res {
+                .Ok(read) => {
+                    match read {
+                        .Ready(n) => {
+                            if n > 0u64 && out.len() > 0u64 {
+                                let chunk: Vec<u8> = out.view_of().to_vec()
+                                out.clear()
+                                let _ = events.try_send(TerminalEvent.Output { session, bytes: chunk })
+                            } else {
+                                out.clear()
+                            }
+                        }
+                        .Pending => { out.clear() }
+                        .Eof => {
+                            return finish_natural(session, move local, events, move WorkerFlow.Idle)
+                        }
+                    }
+                }
+                .Err(msg) => return fail_session(session, move local, events, msg, move WorkerFlow.Idle),
+            }
+        } else {
+            std.sys.Clock.sleep(std.time.millis(4i64))
+        }
+        if cancel.is_cancelled() {
+            return finish_kill(session, move local, events, move WorkerFlow.Exit, "", false)
+        }
+    }
+}
+
+pub fn terminal_worker(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<TerminalCommand>,
+    events: std.sync.Sink<TerminalEvent>,
+) needs { std.sys.Clock, std.sys.Process, pty.PtySys, std.os.Libc } {
+    let flow: WorkerFlow = WorkerFlow.Idle
+    loop {
+        match move flow {
+            .Exit => break,
+            .Idle => {
+                if cancel.is_cancelled() {
+                    flow = WorkerFlow.Exit
+                    continue
+                }
+                let recv_res: std.Result<TerminalCommand, std.sync.TryRecvError> = commands.try_recv()
+                match move recv_res {
+                    .Ok(cmd) => {
+                        match cmd {
+                            .Open { session, container_id, container_name, rows, cols } => {
+                                flow = WorkerFlow.Open {
+                                    session,
+                                    container_id: container_id.clone(),
+                                    container_name: container_name.clone(),
+                                    rows,
+                                    cols,
+                                }
+                            }
+                            _ => {
+                                flow = WorkerFlow.Idle
+                            }
+                        }
+                    }
+                    .Err(.Closed) => { flow = WorkerFlow.Exit }
+                    .Err(.Empty) => {
+                        std.sys.Clock.sleep(std.time.millis(4i64))
+                        flow = WorkerFlow.Idle
+                    }
+                }
+            }
+            .Open { session, container_id, container_name, rows, cols } => {
+                let _ = events.try_send(TerminalEvent.Starting { session })
+                let found: Option<str> = find_shell(container_id)
+                match found {
+                    .None => {
+                        let _ = events.try_send(TerminalEvent.Failed {
+                            session,
+                            message: distroless_message(container_name),
+                        })
+                        flow = WorkerFlow.Idle
+                    }
+                    .Some(shell) => {
+                        let (rootless, user, privileged) = probe_privilege(container_id)
+                        let label: str = privilege_label(rootless, user, privileged)
+                        match spawn_podman_exec(container_id, shell, rows, cols) {
+                            .Err(message) => {
+                                let _ = events.try_send(TerminalEvent.Failed { session, message })
+                                flow = WorkerFlow.Idle
+                            }
+                            .Ok(local) => {
+                                let _ = events.try_send(TerminalEvent.Started {
+                                    session,
+                                    shell: shell.clone(),
+                                    privilege: label.clone(),
+                                    privileged,
+                                })
+                                flow = serve_session(session, move local, cancel, commands, events)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
