@@ -1,6 +1,6 @@
 namespace app
 
-fn do_action(mut s: AppState, id: str, verb: str) needs { std.sys.Host, std.sys.Process } {
+fn do_action(mut s: AppState, id: str, verb: str) needs { std.sys.Host, std.sys.Process, TraySys } {
     s.working = id.clone()
     s.action_error = ""
     s.last_action = ""
@@ -21,7 +21,7 @@ fn do_action(mut s: AppState, id: str, verb: str) needs { std.sys.Host, std.sys.
     }
 }
 
-fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process } {
+fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
     s.refresh_token = s.refresh_token + 1u64
     s.state = UiState.Loading
     s.action_error = ""
@@ -30,10 +30,15 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process } {
     // Real Podman integration (0.2.0 slice 1)
     if !podman_available() {
         s.state = UiState.Error { msg: "Podman isn't running" }
+        s.tray = TrayStatus.Offline
+        sync_tray(s.tray)
         s.last_updated = "refreshed"
         return
     }
-    s.state = UiState.Running { containers: podman_containers() }
+    let containers = podman_containers()
+    s.tray = tray_status_of(containers)
+    s.state = UiState.Running { containers }
+    sync_tray(s.tray)
     if !s.config_loaded {
         match load_config() {
             Some(fs) => { s.filter = fs }
@@ -228,20 +233,15 @@ fn exec_poll(mut s: AppState) needs { std.sys.Clock, std.sys.Host, std.sys.Proce
     }
 }
 
-fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process, std.sys.Clock } {
+fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
     match move msg {
         Msg.Refresh => {
             refresh(mut s)
-            if !s.auto_refresh_active {
-                s.auto_refresh_active = true
-            }
-            cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
         }
         Msg.Tick => {
             if !(s.state is UiState.Loading) {
                 refresh(mut s)
             }
-            cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
         }
         Msg.Select { id } => {
             if s.selected == id {
@@ -326,17 +326,9 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
         }
         Msg.StartMachine => {
             refresh(mut s)
-            if !s.auto_refresh_active {
-                s.auto_refresh_active = true
-                cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
-            }
         }
         Msg.RunSample => {
             refresh(mut s)
-            if !s.auto_refresh_active {
-                s.auto_refresh_active = true
-                cmds.after(std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
-            }
         }
         Msg.ExecOpen { id, name } => {
             if s.exec is .Some(old) {

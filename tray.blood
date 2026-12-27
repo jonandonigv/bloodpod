@@ -1,0 +1,48 @@
+namespace app
+
+// Native status-item shim (tray_mac.m). Action codes match the C file.
+extern service TraySys {
+    fn init() -> i32 = "bloodpod_tray_init"
+    fn set_title(bytes: [u8]) = "bloodpod_tray_set_title"
+    fn set_header(bytes: [u8]) = "bloodpod_tray_set_header"
+    fn take_action() -> i32 = "bloodpod_tray_take_action"
+    fn destroy() = "bloodpod_tray_destroy"
+}
+
+pub const TRAY_ACTION_NONE: i32 = 0
+pub const TRAY_ACTION_SHOW: i32 = 1
+pub const TRAY_ACTION_QUIT: i32 = 2
+
+/// Derives the tray status from the container snapshot already fetched by `refresh`.
+pub fn tray_status_of(containers: Vec<Container>) -> TrayStatus {
+    let running: u64 = 0u64
+    for c in containers {
+        if c.State == "running" { running += 1u64 }
+    }
+    TrayStatus.Online { running: running, total: containers.len() }
+}
+
+/// Menu-bar title: filled dot plus running container count, hollow dot when offline/loading.
+pub fn tray_title(status: TrayStatus) -> str {
+    match status {
+        TrayStatus.Online { running, total: _ } => "● ${running}",
+        TrayStatus.Idle => "○",
+        TrayStatus.Offline => "○",
+    }
+}
+
+/// Menu header / accessibility label explaining the tray title.
+pub fn tray_header(status: TrayStatus) -> str {
+    match status {
+        TrayStatus.Idle => "bloodpod",
+        TrayStatus.Offline => "bloodpod · Podman offline",
+        TrayStatus.Online { running, total } => "bloodpod · ${running} running / ${total} containers",
+    }
+}
+
+fn sync_tray(status: TrayStatus) needs { TraySys } {
+    let title: Vec<u8> = std.bytes.of_str(tray_title(status))
+    TraySys.set_title(title.view_of())
+    let header: Vec<u8> = std.bytes.of_str(tray_header(status))
+    TraySys.set_header(header.view_of())
+}

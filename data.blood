@@ -136,12 +136,18 @@ fn podman_containers() -> Vec<Container> needs { std.sys.Process, std.sys.Host }
     let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_containers(), std.sys.Nonzero { .. } => return dummy_containers() }
     if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_containers() }
     if out.stdout.is_empty() { return Vec.new() }
-    let parsed = try { std.json.decode<Vec<PodmanContainer>>(out.stdout)? } catch { std.json.Bad { .. } => return dummy_containers() }
+    try { parse_podman_containers(out.stdout)? } catch { std.json.Bad { .. } => return dummy_containers() }
+}
+
+fn parse_podman_containers(raw: str) -> Vec<Container> fails { std.json.Bad } {
+    let parsed = std.json.decode<Vec<PodmanContainer>>(raw)?
     let result: Vec<Container> = Vec.new()
     for pc in parsed {
         let ports: Vec<Port> = Vec.new()
-        for pp in pc.Ports {
-            ports.push(Port { host_port: pp.host_port, container_port: pp.container_port, protocol: pp.protocol.clone() })
+        if pc.Ports is .Some(pp_ports) {
+            for pp in pp_ports {
+                ports.push(Port { host_port: pp.host_port, container_port: pp.container_port, protocol: pp.protocol.clone() })
+            }
         }
         result.push(Container { Id: pc.Id.clone(), Names: pc.Names.clone(), Image: pc.Image.clone(), State: pc.State.clone(), Status: pc.Status.clone(), Ports: ports })
     }

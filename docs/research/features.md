@@ -63,7 +63,7 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 - **Volumes/networks list**. [Done: 0.2.0] Sources: Podman volume/network.
 - **Exec into container (shell)**. [Done: 0.2.2, embedded PTY exec with shell discovery and text mirror] Rationale: high value, but needs terminal embedding. Sources: Podman `exec`, Podman Desktop terminal, ctop `e`, lazydocker attach.
 - **Persisted filters/sort/config**. [Done: 0.1.1, ~/.bloodpod.conf via std.sys.Host] Rationale: quality-of-life; ctop saves config. Source: ctop `S`.
-- **System tray status**. Rationale: quick access; Podman Desktop provides it, but optional for small app. Source: Podman Desktop README.
+- **System tray status** (macOS menu bar item: online/offline dot + running container count, menu with Show bloodpod and Quit). [Done: AppKit `NSStatusItem` via root-package FFI shim `tray_mac.m`; `pkg/ui` has no tray API] Rationale: quick access; Podman Desktop provides it, but optional for small app. Source: Podman Desktop README.
 
 ### Out-of-scope (for a small Blood desktop app)
 - **Kubernetes contexts/clusters/deployments**. Rationale: large surface; not core to local container management. Sources: Podman Desktop Kubernetes docs, Podman kube.
