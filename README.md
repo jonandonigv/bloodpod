@@ -50,7 +50,7 @@ blood test
 
 ## Status
 
-0.2.1 shipped: real Podman integration plus launch prep (checklist, screenshot, contributing guide). See `CHANGELOG.md`.
+0.2.2 shipped: real Podman integration, launch prep, and embedded Podman exec terminal session. See `CHANGELOG.md`.
 
 ## Contributing
 

@@ -1,10 +1,20 @@
 Package {
     name: "desktop"
-    version: "0.2.1"
+    version: "0.2.2"
     entry: "app.main"
-    caps: [.Process, .Env, .Stdio, .Fs, .Clock, .Net, .Tty, .Random]
+    caps: [.Process, .Env, .Stdio, .Fs, .Clock, .Net, .Tty, .Random, .Scheduler]
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.terminal", source: .Blood, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood, caps: [.Env] }
+    ]
+    ffi: Ffi {}
+    grants: [
+        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

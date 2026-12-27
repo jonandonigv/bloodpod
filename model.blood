@@ -33,6 +33,52 @@ pub struct FilterSort {
     sort_dir: str = "Asc"
 }
 
+@derive(Eq) pub enum ExecPhase { Starting, Active, Exiting, Exited, Failed }
+
+pub enum TerminalCommand {
+    Open { session: u64, container_id: str, container_name: str, rows: u64, cols: u64 }
+    Input { session: u64, bytes: Vec<u8> }
+    Resize { session: u64, rows: u64, cols: u64 }
+    Close { session: u64 }
+}
+
+pub enum TerminalEvent {
+    Starting { session: u64 }
+    Started { session: u64, shell: str, privilege: str, privileged: bool }
+    Output { session: u64, bytes: Vec<u8> }
+    Exited { session: u64, summary: str, failed: bool }
+    Failed { session: u64, message: str }
+}
+
+pub enum TermInput {
+    Key { key: ui.KeyIn, mods: ui.Mods, repeat: bool }
+    Text { text: str, repeat: bool }
+    PointerDown { button: ui.Button, x: f32, y: f32, clicks: u32, mods: ui.Mods }
+    PointerUp { button: ui.Button, x: f32, y: f32, mods: ui.Mods }
+    PointerMove { x: f32, y: f32, mods: ui.Mods }
+    Wheel { dx: f32, dy: f32, precise: bool, mods: ui.Mods }
+    Focus { focused: bool }
+}
+
+pub struct ExecSession {
+    seq: u64
+    container_id: str
+    container_name: str
+    shell: str
+    privilege: str
+    privilege_warn: bool
+    phase: ExecPhase
+    status_text: str
+    pane: ui.terminal.PaneState
+    mirror: vt.Terminal
+    mirror_text: str
+    metrics: ui.terminal.CellMetrics
+    rows: u64
+    cols: u64
+    show_mirror: bool
+    detach_policy: str
+}
+
 pub struct AppState {
     state: UiState = UiState.Idle
     selected: str = ""
@@ -46,8 +92,13 @@ pub struct AppState {
     view_mode: ViewMode = ViewMode.None
     filter: FilterSort = FilterSort {}
     config_loaded: bool = false
+    exec: Option<ExecSession> = .None
+    exec_seq: u64 = 0u64
+    exec_poll_active: bool = false
+    exec_commands: Option<std.sync.Sink<TerminalCommand>> = .None
+    exec_events: Option<std.sync.Channel<TerminalEvent>> = .None
 }
 
-pub enum Msg { Refresh, Tick, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, ViewMetrics { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter, ViewImages, ViewPods, ViewVolumes, ViewNetworks }
+pub enum Msg { Refresh, Tick, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, ViewMetrics { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter, ViewImages, ViewPods, ViewVolumes, ViewNetworks, ExecOpen { id: str, name: str }, ExecClose, ExecPoll, ExecPaste, ExecToggleMirror, TerminalInput { input: TermInput } }
 
 const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark

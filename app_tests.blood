@@ -59,3 +59,167 @@ test "filter_changed wraps" {
         _ => assert false
     }
 }
+
+fn test_collect_sent(actions: Vec<ui.terminal.PaneAction>) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for act in actions {
+        if act is .SendBytes(bytes) {
+            out.push_bytes(bytes.view_of())
+        }
+    }
+    out.to_str() ?? ""
+}
+
+test "exec_argv runs an interactive pty shell with detach keys disabled" {
+    let argv: Vec<str> = exec_argv("abc123", "/bin/sh")
+    assert argv.len() == 8u64
+    assert argv[0u64] == "exec"
+    assert argv[1u64] == "-i"
+    assert argv[2u64] == "-t"
+    assert argv[3u64] == "-e"
+    assert argv[4u64] == "TERM=xterm-256color"
+    assert argv[5u64] == "--detach-keys="
+    assert argv[6u64] == "abc123"
+    assert argv[7u64] == "/bin/sh"
+    let has_detach: bool = false
+    for a in argv {
+        if a == "--detach" {
+            has_detach = true
+        }
+    }
+    assert !has_detach
+}
+
+test "shell candidates are ordered and distroless failure is explicit" {
+    let cs: Vec<str> = shell_candidates()
+    assert cs.len() == 5u64
+    assert cs[0u64] == "/bin/sh"
+    assert cs[1u64] == "/bin/bash"
+    assert cs[2u64] == "/bin/ash"
+    assert cs[3u64] == "/usr/bin/sh"
+    assert cs[4u64] == "/usr/bin/bash"
+    assert shell_candidate(5u64).is_empty()
+    let msg: str = distroless_message("dino")
+    assert msg.contains("No usable shell")
+    assert msg.contains("dino")
+    assert msg.contains("distroless")
+    assert msg.contains("/bin/sh")
+}
+
+test "privilege labels cover rootless rootful user privileged and unknown" {
+    assert privilege_label(Option.Some(true), "root", false) == "rootless Podman · root in container"
+    assert privilege_label(Option.Some(true), "0", false) == "rootless Podman · root in container"
+    assert privilege_label(Option.Some(true), "", false) == "rootless Podman · root in container"
+    assert privilege_label(Option.Some(false), "root", false) == "rootful Podman · root in container"
+    assert privilege_label(Option.Some(false), "app", false) == "rootful Podman · user app"
+    assert privilege_label(Option.Some(true), "app", true) == "rootless Podman · user app · privileged"
+    assert privilege_label(Option.None, "root", false) == "Podman mode unknown"
+    assert privilege_label(Option.None, "root", true) == "Podman mode unknown · privileged"
+    assert privilege_warn(Option.Some(true), "root", false)
+    assert !privilege_warn(Option.Some(true), "app", false)
+    assert privilege_warn(Option.Some(false), "app", true)
+    assert privilege_warn(Option.None, "app", false)
+    assert !privilege_warn_from_label("rootless Podman · user app", false)
+}
+
+test "exit summary reports natural nonzero signaled and unknown exits" {
+    let (s0, f0) = exit_summary(pty.ExitStatus.Exited(0u32))
+    assert s0 == "exited cleanly (0)"
+    assert !f0
+    let (s2, f2) = exit_summary(pty.ExitStatus.Exited(2u32))
+    assert s2 == "exited with code 2"
+    assert f2
+    let (ss, fs) = exit_summary(pty.ExitStatus.Signaled(9u32))
+    assert ss == "terminated by signal 9"
+    assert fs
+    let (su, fu) = exit_summary(pty.ExitStatus.Unknown)
+    assert su == "exit status unknown"
+    assert fu
+}
+
+test "paste shortcut detects Cmd+V and Ctrl+Shift+V" {
+    let cmd_mods: ui.Mods = ui.engine.mac_mods(1u32)
+    let ctrl_shift_mods: ui.Mods = ui.engine.mac_mods(8u32 | 2u32)
+    assert is_paste_shortcut(ui.KeyIn.Char { ch: 118u32 }, ui.mods_to_bits(cmd_mods))
+    assert is_paste_shortcut(ui.KeyIn.Char { ch: 86u32 }, ui.mods_to_bits(cmd_mods))
+    assert is_paste_shortcut(ui.KeyIn.Char { ch: 118u32 }, ui.mods_to_bits(ctrl_shift_mods))
+    assert !is_paste_shortcut(ui.KeyIn.Char { ch: 118u32 }, ui.mods_to_bits(ui.engine.mac_mods(0u32)))
+    assert !is_paste_shortcut(ui.KeyIn.Up, ui.mods_to_bits(cmd_mods))
+}
+
+test "term input maps Ctrl-C arrow and committed text once through PaneState" {
+    let metrics: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
+    let size: vt.GridSize = vt.GridSize.new(12u64, 78u64)
+    let pane: ui.terminal.PaneState = ui.terminal.PaneState.new(12u64, 78u64, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+
+    let ctrl_c: TermInput = TermInput.Key { key: ui.KeyIn.Char { ch: 99u32 }, mods: ui.engine.mac_mods(8u32), repeat: false }
+    let mapped: Option<ui.terminal.PaneInput> = term_input_to_pane(metrics, size, ctrl_c)
+    let .Some(pi) = mapped else { assert false; return }
+    pane.handle_input(pi, 10u64, mut actions)
+    assert test_collect_sent(actions) == "\x03"
+    actions.clear()
+
+    let up: TermInput = TermInput.Key { key: ui.KeyIn.Up, mods: ui.engine.mac_mods(0u32), repeat: false }
+    let up_mapped: Option<ui.terminal.PaneInput> = term_input_to_pane(metrics, size, up)
+    let .Some(pi_up) = up_mapped else { assert false; return }
+    pane.handle_input(pi_up, 20u64, mut actions)
+    assert test_collect_sent(actions) == "\x1b[A"
+    actions.clear()
+
+    let printable_key: TermInput = TermInput.Key { key: ui.KeyIn.Char { ch: 104u32 }, mods: ui.engine.mac_mods(0u32), repeat: false }
+    assert term_input_to_pane(metrics, size, printable_key) is .None
+    assert test_collect_sent(actions) == ""
+    let typed: TermInput = TermInput.Text { text: "h", repeat: false }
+    let typed_mapped: Option<ui.terminal.PaneInput> = term_input_to_pane(metrics, size, typed)
+    let .Some(pi_text) = typed_mapped else { assert false; return }
+    pane.handle_input(pi_text, 30u64, mut actions)
+    assert test_collect_sent(actions) == "h"
+}
+
+test "bracketed paste wraps PaneState paste with bracket markers" {
+    let pane: ui.terminal.PaneState = ui.terminal.PaneState.new(12u64, 78u64, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+    let enable: Vec<u8> = std.bytes.of_str("\x1b[?2004h")
+    pane.feed(enable.view_of(), 10u64, mut actions)
+    actions.clear()
+    pane.handle_input(ui.terminal.PaneInput.Paste("echo hi"), 20u64, mut actions)
+    assert test_collect_sent(actions) == "\x1b[200~echo hi\x1b[201~"
+}
+
+test "exec session mirror keeps plain text and strips ANSI escapes" {
+    let ex: ExecSession = new_exec_session(1u64, "cid", "demo")
+    assert ex.rows == 12u64 && ex.cols == 78u64
+    assert ex.phase is ExecPhase.Starting
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+    let bytes: Vec<u8> = std.bytes.of_str("\x1b[31mhello\x1b[0m\r\nworld\r\n")
+    feed_exec_output(mut ex, bytes.view_of(), 10u64, mut actions)
+    assert ex.mirror_text.contains("hello")
+    assert ex.mirror_text.contains("world")
+    assert !ex.mirror_text.contains("\x1b")
+}
+
+test "exec events transition phases and ignore stale sessions" {
+    let ex: ExecSession = new_exec_session(7u64, "cid", "demo")
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+    apply_event(mut ex, TerminalEvent.Starting { session: 7u64 }, 1u64, mut actions)
+    assert ex.phase is ExecPhase.Starting
+    apply_event(mut ex, TerminalEvent.Started {
+        session: 7u64,
+        shell: "/bin/sh",
+        privilege: "rootless Podman · root in container",
+        privileged: false,
+    }, 2u64, mut actions)
+    assert ex.phase is ExecPhase.Active
+    assert ex.shell == "/bin/sh"
+    assert ex.privilege_warn
+    let stale: Vec<u8> = std.bytes.of_str("stale-output")
+    apply_event(mut ex, TerminalEvent.Output { session: 99u64, bytes: stale }, 3u64, mut actions)
+    assert !ex.mirror_text.contains("stale-output")
+    apply_event(mut ex, TerminalEvent.Exited { session: 7u64, summary: "exited with code 2", failed: true }, 4u64, mut actions)
+    assert ex.phase is ExecPhase.Failed
+    assert ex.status_text == "exited with code 2"
+    apply_event(mut ex, TerminalEvent.Failed { session: 7u64, message: "no shell" }, 5u64, mut actions)
+    assert ex.phase is ExecPhase.Failed
+    assert ex.status_text == "no shell"
+}
