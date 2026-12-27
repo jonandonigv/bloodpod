@@ -52,7 +52,7 @@ blood test
 
 ## Contributing
 
-See `GITFLOW.md` for branching (`main` <- `develop` <- `feature/*`). Run `blood check && blood build && blood test` before committing.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branching, build/test commands, PR expectations, and issue reporting.
 
 ## License
 
