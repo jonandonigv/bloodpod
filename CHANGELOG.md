@@ -3,6 +3,15 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.1] - 2026-12-27
+
+### Added
+- Public launch prep: automated launch checklist report, running app screenshot, and `CONTRIBUTING.md`.
+
+### Changed
+- README status updated to 0.2.1.
+- Package version bumped to 0.2.1.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

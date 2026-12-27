@@ -50,7 +50,7 @@ blood test
 
 ## Status
 
-0.2.0 in progress: real Podman integration (container list + liveness landed; lifecycle/logs/inspect next). See `CHANGELOG.md`.
+0.2.1 shipped: real Podman integration plus launch prep (checklist, screenshot, contributing guide). See `CHANGELOG.md`.
 
 ## Contributing
 
