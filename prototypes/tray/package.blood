@@ -1,0 +1,18 @@
+Package {
+    name: "tray_proto"
+    version: "0.1.0"
+    entry: "tray.main"
+    caps: [.Process, .Env, .Stdio, .Fs, .Clock, .Net, .Tty, .Random, .Scheduler]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["bloodpod_tray_*"]
+        macos: Link {
+            c_sources: ["tray_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit"]
+        }
+    } }
+}

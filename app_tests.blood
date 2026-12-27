@@ -223,3 +223,48 @@ test "exec events transition phases and ignore stale sessions" {
     assert ex.phase is ExecPhase.Failed
     assert ex.status_text == "no shell"
 }
+
+test "tray status counts running containers and formats online title and header" {
+    let status = tray_status_of(dummy_containers())
+    assert status == TrayStatus.Online { running: 2u64, total: 4u64 }
+    assert tray_title(status) == "● 2"
+    assert tray_header(status) == "bloodpod · 2 running / 4 containers"
+}
+
+test "tray status counts only running state and handles empty list" {
+    let paused: Vec<Port> = Vec.new()
+    let cs: Vec<Container> = Vec.new()
+    cs.push(Container { Id: "a", Names: Vec.new<str>(), Image: "img", State: "running", Status: "Up", Ports: paused.clone() })
+    cs.push(Container { Id: "b", Names: Vec.new<str>(), Image: "img", State: "exited", Status: "Exited", Ports: paused.clone() })
+    cs.push(Container { Id: "c", Names: Vec.new<str>(), Image: "img", State: "created", Status: "Created", Ports: paused.clone() })
+    cs.push(Container { Id: "d", Names: Vec.new<str>(), Image: "img", State: "paused", Status: "Paused", Ports: paused.clone() })
+    let status = tray_status_of(cs)
+    assert status == TrayStatus.Online { running: 1u64, total: 4u64 }
+    assert tray_title(status) == "● 1"
+    assert tray_header(status) == "bloodpod · 1 running / 4 containers"
+    let empty: Vec<Container> = Vec.new()
+    let zero = tray_status_of(empty)
+    assert zero == TrayStatus.Online { running: 0u64, total: 0u64 }
+    assert tray_title(zero) == "● 0"
+    assert tray_header(zero) == "bloodpod · 0 running / 0 containers"
+}
+
+test "tray offline and idle states show hollow dot and explain engine status" {
+    assert tray_title(TrayStatus.Offline) == "○"
+    assert tray_header(TrayStatus.Offline) == "bloodpod · Podman offline"
+    assert tray_title(TrayStatus.Idle) == "○"
+    assert tray_header(TrayStatus.Idle) == "bloodpod"
+}
+
+test "podman ps JSON with null or published Ports parses into real container rows" {
+    let raw = "[{\"Id\":\"abc\",\"Names\":[\"web\"],\"Image\":\"nginx\",\"State\":\"running\",\"Status\":\"Up\",\"Ports\":null},{\"Id\":\"def\",\"Names\":[\"api\"],\"Image\":\"api\",\"State\":\"exited\",\"Status\":\"Exited\",\"Ports\":[{\"host_port\":18080,\"container_port\":80,\"protocol\":\"tcp\",\"host_ip\":\"\"}]}]"
+    let cs = try { parse_podman_containers(raw)? } catch { std.json.Bad { .. } => Vec.new<Container>() }
+    assert cs.len() == 2u64
+    assert cs[0u64].State == "running"
+    assert cs[0u64].Ports.len() == 0u64
+    assert cs[1u64].State == "exited"
+    assert cs[1u64].Ports.len() == 1u64
+    assert ports_label(cs[1u64].Ports) == "18080->80/tcp"
+    let status = tray_status_of(cs)
+    assert status == TrayStatus.Online { running: 1u64, total: 2u64 }
+}

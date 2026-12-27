@@ -3,6 +3,17 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- macOS menu bar status item: online/offline dot plus running container count, with Show bloodpod and Quit menu actions.
+
+### Changed
+- App refreshes once at launch and then every 5s via one `Shell.every` timer; refresh also derives the tray status.
+
+### Fixed
+- `podman ps` rows with `Ports: null` (containers without published ports) now parse instead of falling back to dummy data.
+
 ## [0.2.2] - 2026-12-27
 
 ### Added

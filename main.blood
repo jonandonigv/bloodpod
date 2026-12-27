@@ -3,23 +3,39 @@ namespace app
 fn run_ui_loop(
     mut r: ui.app.Runner<ui.app.Main, Msg>,
     mut s: AppState,
-) -> u8 needs { ui.WindowHost, std.sys.Host, std.sys.Process, std.sys.Clock } {
+) -> u8 needs { ui.WindowHost, std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
     let opened = false
+    let tray_ready: bool = false
     let clean: bool = true
+    defer { TraySys.destroy() }
     defer { if !clean { r.abort_turn() } }
     while !r.should_exit() {
         clean = false
         r.sh.clear()
         r.sh.window(ui.app.MAIN, "bloodpod", 760.0, 520.0)
+        r.sh.every("auto_refresh", std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
         r.reconcile_windows()
         if !opened {
             if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
             opened = true
+            refresh(mut s)
+        }
+        if !tray_ready {
+            if TraySys.init() != 0 {
+                tray_ready = true
+                sync_tray(s.tray)
+            }
         }
         let pump = r.begin_pre_shell()
         loop {
             match move pump {
                 .Done => {
+                    let tray_action: i32 = TraySys.take_action()
+                    if tray_action == TRAY_ACTION_QUIT { clean = true; return 0u8 }
+                    if tray_action == TRAY_ACTION_SHOW {
+                        let handle: u64 = r.window_handle(ui.app.MAIN)
+                        if handle != 0u64 { let _ = ui.WindowHost.set_visible(handle, 1u64) }
+                    }
                     if r.is_post_route() { break }
                     if r.check_quit_after_step() { clean = true; return 0u8 }
                     let qp = r.maybe_queue_quit()
@@ -72,6 +88,7 @@ fn run_app() -> u8 needs {
     std.sys.Clock,
     pty.PtySys,
     std.os.Libc,
+    TraySys,
 } {
     let commands_ch: std.sync.Channel<TerminalCommand> = std.sync.Channel.new<TerminalCommand>(0u64)
     let commands_sink: std.sync.Sink<TerminalCommand> = commands_ch.sink()
@@ -102,7 +119,7 @@ fn run_app() -> u8 needs {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host } {
+    provide { TraySys, ui.WindowHost, std.sys.Host } {
         provide { std.sys.SystemProcess, pty.PtySys, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
             run_app()
         }

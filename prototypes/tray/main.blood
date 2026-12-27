@@ -1,0 +1,167 @@
+namespace tray
+
+extern service TraySys {
+    fn init() -> i32 = "bloodpod_tray_init"
+    fn set_title(bytes: [u8]) = "bloodpod_tray_set_title"
+    fn set_header(bytes: [u8]) = "bloodpod_tray_set_header"
+    fn take_action() -> i32 = "bloodpod_tray_take_action"
+    fn destroy() = "bloodpod_tray_destroy"
+}
+
+@derive(Copy, Eq) pub enum Msg { Poll, Show, Hide, Close, RefreshNow }
+
+pub struct ProtoState {
+    visible: bool = true
+    running: i32 = -1
+    total: i32 = 0
+    polls: u64 = 0u64
+    last_probe_us: u64 = 0u64
+    interval_ns: i64 = 5000000000i64
+}
+
+fn podman_ok() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "info")
+    let out = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return false,
+        std.sys.Nonzero { .. } => return false,
+    }
+    out.status is std.sys.Exit.Code { code: 0 }
+}
+
+fn probe() -> (i32, i32) needs { std.sys.Process } {
+    if !podman_ok() { return (-1, 0) }
+    let cmd = std.sys.command("podman")
+    std.sys.arg(mut cmd, "ps")
+    std.sys.arg(mut cmd, "-a")
+    std.sys.arg(mut cmd, "--format")
+    std.sys.arg(mut cmd, "{{.State}}")
+    let out = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return (-1, 0),
+        std.sys.Nonzero { .. } => return (-1, 0),
+    }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return (-1, 0) }
+    let total: i32 = 0
+    let running: i32 = 0
+    for line in out.stdout.lines() {
+        let l = line.trim()
+        if l.is_empty() { continue }
+        total += 1
+        if l == "running" { running += 1 }
+    }
+    (running, total)
+}
+
+fn title_for(running: i32) -> str {
+    if running < 0 { return "○" }
+    "● ${running}"
+}
+
+fn header_for(running: i32, total: i32) -> str {
+    if running < 0 { return "bloodpod · Podman offline" }
+    "bloodpod · ${running} running / ${total} containers"
+}
+
+fn apply_status(mut s: ProtoState) needs { TraySys } {
+    let title_bytes: Vec<u8> = std.bytes.of_str(title_for(s.running))
+    TraySys.set_title(title_bytes.view_of())
+    let header_bytes: Vec<u8> = std.bytes.of_str(header_for(s.running, s.total))
+    TraySys.set_header(header_bytes.view_of())
+}
+
+fn poll_once(mut s: ProtoState) needs { std.sys.Process, std.sys.Stdio, TraySys } {
+    let t0: u64 = std.perf.now_ns()
+    let (running, total) = probe()
+    let t1: u64 = std.perf.now_ns()
+    s.running = running
+    s.total = total
+    s.polls += 1u64
+    s.last_probe_us = (t1 - t0) / 1000u64
+    apply_status(mut s)
+    let vis: str = if s.visible { "visible" } else { "hidden" }
+    std.sys.Stdio.eprintln("POLL ${s.polls} t=${t0} vis=${vis} running=${running} total=${total} probe_us=${s.last_probe_us}")
+}
+
+fn draw(s: ProtoState, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { gap: 10.0, pad: ui.Insets.all(16.0), h: .Fill }) { mut v =>
+        v.label("tray prototype")
+        v.label(header_for(s.running, s.total))
+        v.label("polls=${s.polls} probe=${s.last_probe_us}us interval=${s.interval_ns}ns")
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("hide", "Hide", Msg.Hide)
+            v.button("refresh", "Refresh now", Msg.RefreshNow)
+        }
+    }
+}
+
+fn on(mut s: ProtoState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Process, std.sys.Stdio, TraySys } {
+    match move msg {
+        Msg.Poll => {
+            poll_once(mut s)
+            cmds.after(std.time.Duration { ns: s.interval_ns }, Msg.Poll)
+        }
+        Msg.RefreshNow => poll_once(mut s)
+        Msg.Show => { s.visible = true }
+        Msg.Hide => { s.visible = false }
+        Msg.Close => { s.visible = false }
+    }
+}
+
+fn shell(s: ProtoState, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window_with(ui.app.MAIN, "bloodpod tray prototype", ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size { w: 420.0, h: 200.0 },
+            close: ui.app.ClosePolicy.Ask,
+            visible: s.visible,
+        },
+    })
+    sh.on_close(Msg.Close)
+}
+
+fn draw_for(id: ui.app.Main, s: ProtoState, mut v: ui.View<Msg>) {
+    let _ = id
+    draw(s, mut v)
+}
+
+fn run_app() -> u8 needs { ui.WindowHost, std.sys.Host, std.sys.Process, std.sys.Clock, std.sys.Stdio, TraySys } {
+    let interval_ms: u64 = 5000u64
+    if std.sys.Env.var("TRAY_POLL_MS") is .Some(raw) {
+        let parsed = try { std.num.parse_u64(raw)? } catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
+        if parsed > 0u64 { interval_ms = parsed }
+    }
+    let s = ProtoState { interval_ns: interval_ms.to_i64() * 1000000i64 }
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.set_quit_policy(ui.app.QuitPolicy.Explicit)
+    let booted: bool = false
+    while r.next(mut s, shell, draw_for, on) {
+        if !booted {
+            booted = true
+            let initialized: i32 = TraySys.init()
+            std.sys.Stdio.eprintln("TRAY init=${initialized}")
+            apply_status(mut s)
+            let _ = r.send(mut s, ui.app.MAIN, .Poll, on)
+        }
+        let action: i32 = TraySys.take_action()
+        if action != 0 {
+            std.sys.Stdio.eprintln("ACTION ${action} t=${std.perf.now_ns()}")
+        }
+        if action == 1 {
+            let _ = r.send(mut s, ui.app.MAIN, .Show, on)
+        } else if action == 2 {
+            let _ = r.send(mut s, ui.app.MAIN, .Hide, on)
+        } else if action == 3 {
+            r.request_quit()
+        }
+    }
+    TraySys.destroy()
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { TraySys, ui.WindowHost, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.Tasks = std.tasks.PoolTasks } {
+            run_app()
+        }
+    }
+}
