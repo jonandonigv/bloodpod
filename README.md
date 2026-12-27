@@ -2,6 +2,8 @@
 
 A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 
+![bloodpod screenshot](docs/screenshots/bloodpod.png)
+
 ## Features
 
 - Podman liveness + container list (name, image, state, status, ports).
@@ -48,11 +50,11 @@ blood test
 
 ## Status
 
-0.2.0 in progress: real Podman integration (container list + liveness landed; lifecycle/logs/inspect next). See `CHANGELOG.md`.
+0.2.1 shipped: real Podman integration plus launch prep (checklist, screenshot, contributing guide). See `CHANGELOG.md`.
 
 ## Contributing
 
-See `GITFLOW.md` for branching (`main` <- `develop` <- `feature/*`). Run `blood check && blood build && blood test` before committing.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branching, build/test commands, PR expectations, and issue reporting.
 
 ## License
 
