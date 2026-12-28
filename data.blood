@@ -158,9 +158,9 @@ fn podman_inspect(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "inspect")
     std.sys.arg(mut cmd, id.clone())
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()), std.sys.Nonzero { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
-    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
-    if out.stdout.is_empty() { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest".clone(), "8080->80/tcp".clone()) }
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest", "8080->80/tcp"), std.sys.Nonzero { .. } => return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest", "8080->80/tcp") }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest", "8080->80/tcp") }
+    if out.stdout.is_empty() { return dummy_inspect(id.clone(), id.clone(), "docker.io/library/demo:latest", "8080->80/tcp") }
     out.stdout.trim()
 }
 
@@ -273,14 +273,14 @@ fn save_config(fs: FilterSort) needs { std.sys.Host } {
     let path = config_path()
     let cfg = fs_to_config(fs)
     let text = std.json.encode(cfg)
-    try { std.sys.write_text(path, text)? } catch { std.sys.IoError { .. } => {} }
+    try { std.sys.write_text(path, text)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloodpod: could not save config") }
 }
 
 fn load_config() -> Option<FilterSort> needs { std.sys.Host } {
     let path = config_path()
-    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => return .None, std.Malformed { .. } => return .None }
     if text.is_empty() { return .None }
-    let cfg = try { std.json.decode<PodConfig>(text)? } catch { std.json.Bad { .. } => PodConfig {} }
+    let cfg = try { std.json.decode<PodConfig>(text)? } catch { std.json.Bad { .. } => return .None }
     .Some(config_to_fs(cfg))
 }
 

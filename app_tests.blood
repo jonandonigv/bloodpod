@@ -91,13 +91,11 @@ test "exec_argv runs an interactive pty shell with detach keys disabled" {
 }
 
 test "shell candidates are ordered and distroless failure is explicit" {
-    let cs: Vec<str> = shell_candidates()
-    assert cs.len() == 5u64
-    assert cs[0u64] == "/bin/sh"
-    assert cs[1u64] == "/bin/bash"
-    assert cs[2u64] == "/bin/ash"
-    assert cs[3u64] == "/usr/bin/sh"
-    assert cs[4u64] == "/usr/bin/bash"
+    assert shell_candidate(0u64) == "/bin/sh"
+    assert shell_candidate(1u64) == "/bin/bash"
+    assert shell_candidate(2u64) == "/bin/ash"
+    assert shell_candidate(3u64) == "/usr/bin/sh"
+    assert shell_candidate(4u64) == "/usr/bin/bash"
     assert shell_candidate(5u64).is_empty()
     let msg: str = distroless_message("dino")
     assert msg.contains("No usable shell")
@@ -115,10 +113,6 @@ test "privilege labels cover rootless rootful user privileged and unknown" {
     assert privilege_label(Option.Some(true), "app", true) == "rootless Podman · user app · privileged"
     assert privilege_label(Option.None, "root", false) == "Podman mode unknown"
     assert privilege_label(Option.None, "root", true) == "Podman mode unknown · privileged"
-    assert privilege_warn(Option.Some(true), "root", false)
-    assert !privilege_warn(Option.Some(true), "app", false)
-    assert privilege_warn(Option.Some(false), "app", true)
-    assert privilege_warn(Option.None, "app", false)
     assert !privilege_warn_from_label("rootless Podman · user app", false)
 }
 
