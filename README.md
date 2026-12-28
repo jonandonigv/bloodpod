@@ -39,7 +39,7 @@ blood build
 blood test
 ```
 
-CI runs `blood check`, `blood lint`, `blood test`, and `blood build` on `ubuntu-24.04` and `macos-15` via `.github/workflows/ci.yml`.
+CI runs `blood check`, `blood lint`, `blood test`, and `blood build` on `ubuntu-24.04` via `.github/workflows/ci.yml`.
 
 ## Project layout
 

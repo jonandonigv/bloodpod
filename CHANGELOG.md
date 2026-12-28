@@ -6,8 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.2.4] - 2026-12-28
 
 ### Added
-- GitHub Actions CI workflow with a `verify` matrix job on `ubuntu-24.04` and `macos-15`, running Blood 0.0.19 `check`, `lint`, `test`, and `build` on push and pull request to `main` and `develop`, plus manual dispatch.
-- Required status checks enabled on `main` and `develop`.
+- GitHub Actions CI workflow with a single `verify` job on `ubuntu-24.04`, running Blood 0.0.19 `check`, `lint`, `test`, and `build` on push and pull request to `main` and `develop`.
+- Required status check `verify` enabled on `main` and `develop`.
 - Release plan and reference in `docs/release-0.2.4.md` with scope, Definition of Done, RC smoke checks, and deferred 0.3.0 work.
 
 ### Changed
