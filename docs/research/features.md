@@ -74,3 +74,7 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 - **Extensions/plugin system**. Rationale: overkill for small app. Source: Podman Desktop extensions.
 - **Pruning and bulk cleanup**. Rationale: destructive; can be done via CLI; defer. Source: lazydocker prune.
 - **Custom commands/config scripting**. Rationale: power-user feature; not needed for v1. Source: lazydocker custom commands.
+
+## Release status
+
+0.2.4 is a release-engineering patch (CI workflow, lint cleanups, release docs) and adds no new features. The deferred items wait for 0.3.0: Linux StatusNotifierItem tray backend (#24), configurable auto-refresh interval (#25), persisted settings beyond filter/sort (#26), lifecycle actions for images, pods, volumes, and networks (#27), keyboard shortcuts, theming, accessibility, and animations (#28), and the TUI client once terminal capability is available (#29).
