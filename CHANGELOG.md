@@ -3,6 +3,27 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.4] - 2026-12-28
+
+### Added
+- GitHub Actions CI workflow with a single `verify` job on `ubuntu-24.04`, running Blood 0.0.19 `check`, `lint`, `test`, and `build` on push and pull request to `main` and `develop`.
+- Required status check `verify` enabled on `main` and `develop`.
+- Release plan and reference in `docs/release-0.2.4.md` with scope, Definition of Done, RC smoke checks, and deferred 0.3.0 work.
+
+### Changed
+- Lint warnings cleared: explicit config error handling, removed dead exports and literal clones.
+- README status updated to 0.2.4; removed stray `EOF` line.
+- Package version bumped to 0.2.4.
+- `docs/research/features.md` records 0.2.4 as a release-engineering patch with deferred items waiting for 0.3.0.
+
+### Known limitations
+- Linux StatusNotifierItem tray backend is not included (#24).
+- Auto-refresh interval remains fixed at 5s and is not configurable (#25).
+- Persistent settings are limited to filter and sort (#26).
+- Lifecycle actions are limited to containers; images, pods, volumes, and networks are list-only (#27).
+- No keyboard shortcuts, theming, accessibility, or animations (#28).
+- No TUI client until terminal capability is available (#29).
+
 ## [0.2.3] - 2026-12-27
 
 ### Added

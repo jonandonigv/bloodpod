@@ -39,6 +39,8 @@ blood build
 blood test
 ```
 
+CI runs `blood check`, `blood lint`, `blood test`, and `blood build` on `ubuntu-24.04` via `.github/workflows/ci.yml`.
+
 ## Project layout
 
 - `model.blood` — data models, enums, `Msg`, `AppState`, `THEME`.
@@ -51,7 +53,7 @@ blood test
 
 ## Status
 
-0.2.3 shipped: macOS menu bar status item and Podman JSON parsing fix for containers without published ports. See `CHANGELOG.md`.
+0.2.4 is a release-engineering patch: GitHub Actions CI with required status checks, lint cleanups, and release docs, with no user-facing feature changes. See `CHANGELOG.md` and `docs/release-0.2.4.md`.
 
 ## Contributing
 
@@ -60,4 +62,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for branching, build/test commands, PR ex
 ## License
 
 MIT — see `LICENSE`.
-EOF

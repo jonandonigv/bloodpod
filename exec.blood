@@ -59,16 +59,6 @@ pub fn shell_candidate(index: u64) -> str {
     }
 }
 
-pub fn shell_candidates() -> Vec<str> {
-    let out: Vec<str> = Vec.new()
-    let i: u64 = 0u64
-    while i < 5u64 {
-        out.push(shell_candidate(i))
-        i += 1u64
-    }
-    out
-}
-
 pub fn exec_argv(container_id: str, shell: str) -> Vec<str> {
     let args: Vec<str> = Vec.new()
     args.push("exec")
@@ -114,10 +104,6 @@ pub fn privilege_label(rootless: Option<bool>, user: str, privileged: bool) -> s
         label = "${label} · privileged"
     }
     label
-}
-
-pub fn privilege_warn(rootless: Option<bool>, user: str, privileged: bool) -> bool {
-    privileged || is_root_user(user) || rootless is .None
 }
 
 pub fn privilege_warn_from_label(label: str, privileged: bool) -> bool {
