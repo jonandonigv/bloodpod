@@ -24,7 +24,11 @@ jobs:
 
       - name: Install Blood 0.0.19
         run: |
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh -o /tmp/install-blood.sh
+          for attempt in 1 2 3 4 5; do
+            curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh -o /tmp/install-blood.sh && break
+            if [ "$attempt" = 5 ]; then exit 1; fi
+            sleep 3
+          done
           sh /tmp/install-blood.sh --version 0.0.19
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
