@@ -1,0 +1,594 @@
+namespace app
+
+fn vt_containers(count: u64) -> Vec<Container> {
+    let out: Vec<Container> = Vec.new()
+    for i in 0..count {
+        let names: Vec<str> = Vec.new()
+        names.push("ctr-${i}")
+        let ports: Vec<Port> = Vec.new()
+        if i % 2u64 == 0u64 {
+            ports.push(Port { host_port: 8080u32, container_port: 80u32, protocol: "tcp" })
+        }
+        let state: str = if i % 3u64 == 0u64 { "running" } else if i % 3u64 == 1u64 { "exited" } else { "created" }
+        let status: str = if state == "running" { "Up 1 hour" } else if state == "exited" { "Exited (0)" } else { "Created" }
+        out.push(Container {
+            Id: "cid-${i}"
+            Names: names
+            Image: "docker.io/library/demo:latest"
+            State: state
+            Status: status
+            Ports: ports
+        })
+    }
+    out
+}
+
+fn vt_state(containers: Vec<Container>, mode: ThemeMode) -> AppState {
+    let s = AppState {}
+    s.state = UiState.Running { containers: containers.clone() }
+    s.theme_mode = mode
+    s.section_loaded = true
+    s
+}
+
+@derive(Copy)
+struct vt_View { app: view AppState }
+
+fn vt_draw(x: vt_View, mut v: ui.View<Msg>) {
+    draw(x.app, mut v)
+}
+
+fn vt_render(move s: AppState, theme: ui.tokens.Theme) -> ui.Scene<Msg> {
+    let x = vt_View { app: s }
+    let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(theme)
+    let _ = w.step_with(x, mut sh, ui.OutlineText {}, vt_draw)
+    cleanup_state(move s)
+    w
+}
+
+@derive(Copy)
+struct vt_KeyState {
+    palette_open: bool = false
+    selected: u64 = 0u64
+    ran: bool = false
+    section_routed: bool = false
+    focused: bool = false
+}
+
+fn vt_key_draw(k: vt_KeyState, mut v: ui.View<Msg>) {
+    let app = AppState {}
+    app.state = UiState.Running { containers: vt_containers(3u64) }
+    app.section_loaded = true
+    if k.palette_open {
+        app.overlay = Overlay.Palette { state: PaletteState { selected: k.selected } }
+    }
+    draw(app, mut v)
+    cleanup_state(move app)
+}
+
+fn vt_key_on(mut k: vt_KeyState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        Msg.PaletteOpen => { k.palette_open = true }
+        Msg.PaletteClose | Msg.OverlayClose | Msg.PaletteRun | Msg.PaletteRunAt { index: _ } => {
+            k.palette_open = false
+            k.ran = true
+        }
+        Msg.PaletteMove { delta } => {
+            if delta > 0i64 {
+                k.selected += 1u64
+            } else if k.selected > 0u64 {
+                k.selected -= 1u64
+            }
+        }
+        Msg.SelectSection { section } => {
+            if section is Section.Images {
+                k.section_routed = true
+            }
+        }
+        _ => {}
+    }
+    move cmds
+}
+
+fn vt_root() -> ui.Id { ui.key("root") }
+fn vt_main() -> ui.Id { vt_root().child("frame").child("main") }
+fn vt_sidebar() -> ui.Id { vt_root().child("frame").child("sidebar") }
+fn vt_list() -> ui.Id { vt_main().child("containers_view").child("container_list") }
+fn vt_row(id: str) -> ui.Id { vt_list().child("row_${id}") }
+
+fn vt_count_rule(fs: Vec<ui.LayoutFinding>, want: ui.LayoutRule) -> u64 {
+    let n: u64 = 0u64
+    for f in fs {
+        if f.rule == want { n += 1u64 }
+    }
+    n
+}
+
+fn vt_low_contrast(w: ui.Scene<Msg>, theme: ui.tokens.Theme) -> u64 {
+    let out: Vec<ui.LayoutFinding> = Vec.new()
+    ui.lint_contrast(w, ui.ContrastConfig { theme }, mut out)
+    vt_count_rule(out, ui.LayoutRule.LowContrast)
+}
+
+fn vt_count_buttons(w: ui.Scene<Msg>, root: ui.Id) -> u64 {
+    let .Some(ix) = w.slab.v.decl.find(root) else { return 0u64 }
+    let start: u64 = ix.to_u64()
+    let end: u64 = w.slab.v.decl.end[ix.to_u64()].to_u64()
+    let n: u64 = 0u64
+    for i in start..end {
+        if w.slab.v.decl.kind[i] is ui.engine.Kind.Button {
+            n += 1u64
+        }
+    }
+    n
+}
+
+fn vt_luma(c: ui.Color) -> f64 {
+    0.2126 * c.r.to_f64() + 0.7152 * c.g.to_f64() + 0.0722 * c.b.to_f64()
+}
+
+fn vt_contrast(a: ui.Color, b: ui.Color) -> f64 {
+    let la: f64 = vt_luma(a)
+    let lb: f64 = vt_luma(b)
+    let hi: f64 = if la >= lb { la } else { lb }
+    let lo: f64 = if la >= lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+test "tokens expose one scale, themes, motion helpers, and WCAG AA pairs" {
+    assert TYPE_SM == 11.0 && TYPE_MD == 13.0 && TYPE_LG == 16.0
+    assert RADIUS_SM == 4.0 && RADIUS_MD == 6.0 && RADIUS_LG == 8.0
+    assert SPACE_4 == 4.0 && SPACE_8 == 8.0 && SPACE_12 == 12.0 && SPACE_16 == 16.0 && SPACE_24 == 24.0
+    let dark = tokens_for(ThemeMode.Dark)
+    let light = tokens_for(ThemeMode.Light)
+    assert dark.theme is ui.tokens.Theme.Dark
+    assert light.theme is ui.tokens.Theme.Light
+    assert dark.bg != light.bg && dark.text != light.text
+    assert dark.text != light.text
+    let tr = transition_for(false)
+    match tr {
+        .Curve(spring) => {
+            assert spring.duration == 0.15
+            assert spring.bounce == 0.0
+        }
+        _ => assert false
+    }
+    assert transition_for(true) is .Snap
+    assert motion_pref_for(false) is ui.MotionPref.Full
+    assert motion_pref_for(true) is ui.MotionPref.Reduced
+    let rm_state = AppState { reduced_motion: true }
+    assert is_reduced_motion(rm_state)
+    cleanup_state(move rm_state)
+    let modes = [dark, light]
+    for t in modes {
+        assert vt_contrast(t.text, t.bg) >= 4.5
+        assert vt_contrast(t.text, t.surface) >= 4.5
+        assert vt_contrast(t.text, t.surface_hover) >= 4.5
+        assert vt_contrast(t.text, t.accent_soft) >= 4.5
+        assert vt_contrast(t.muted, t.bg) >= 4.5
+        assert vt_contrast(t.muted, t.sidebar) >= 4.5
+        assert vt_contrast(t.muted, t.surface) >= 4.5
+        assert vt_contrast(t.muted, t.surface_hover) >= 4.5
+        assert vt_contrast(t.muted, t.accent_soft) >= 4.5
+        assert vt_contrast(t.accent_text, t.accent) >= 4.5
+        assert vt_contrast(t.danger_text, t.danger_bg) >= 4.5
+        assert vt_contrast(t.ok_text, t.ok_bg) >= 4.5
+        assert vt_contrast(t.warn_text, t.warn_bg) >= 4.5
+    }
+}
+
+test "browse renders twelve containers with ten visible rows and clean contrast/layout in both themes" {
+    let themes = [ui.tokens.Theme.Dark, ui.tokens.Theme.Light]
+    let modes = [ThemeMode.Dark, ThemeMode.Light]
+    for ti in 0..2u64 {
+        let th = themes[ti]
+        let s = vt_state(vt_containers(12u64), modes[ti])
+        let w = vt_render(move s, th)
+        let ids: Vec<ui.Id> = Vec.new()
+        for i in 0..12u64 {
+            ids.push(vt_row("cid-${i}"))
+        }
+        let snaps = ui.snapshot_rects(w, ids.view_of())
+        let list_rect = w.rect_of(vt_list()) ?? ui.Rect.new(0.0, 0.0, 760.0, 520.0)
+        let visible: u64 = 0u64
+        for snap in snaps {
+            let r = snap.rect
+            if r.x >= 0.0 && r.y >= 0.0 && r.right() <= 760.0 && r.bottom() <= 520.0
+                && r.y >= list_rect.y - 0.5 && r.bottom() <= list_rect.bottom() + 0.5 {
+                visible += 1u64
+            }
+        }
+        assert visible >= 10u64
+        assert vt_low_contrast(w, th) == 0u64
+        let findings = ui.lint_layout(w, ui.LayoutLintConfig { theme: th })
+        assert findings.len() == 0u64
+        assert w.slab.v.decl.find(vt_sidebar().child("sidebar_footer").child("palette_trigger")) is .Some(_)
+        assert w.slab.v.decl.find(vt_main().child("containers_view").child("toolbar").child("toolbar_actions").child("refresh")) is .Some(_)
+        assert w.slab.v.decl.find(vt_main().child("containers_view").child("toolbar").child("toolbar_filters").child("state_filter")) is .Some(_)
+        assert w.slab.v.decl.find(vt_main().child("containers_view").child("toolbar").child("toolbar_filters").child("sort_key")) is .Some(_)
+    }
+}
+
+test "row exposes one contextual primary action, overflow trigger, and optimistic pending state" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let running_row = vt_row("cid-0")
+    assert w.slab.v.decl.find(running_row.child("primary_cid-0")) is .Some(_)
+    assert w.slab.v.decl.find(running_row.child("overflow_cid-0")) is .Some(_)
+    assert vt_count_buttons(w, running_row) == 2u64
+    let exited_row = vt_row("cid-1")
+    assert w.slab.v.decl.find(exited_row.child("primary_cid-1")) is .Some(_)
+    assert w.slab.v.decl.find(exited_row.child("overflow_cid-1")) is .Some(_)
+    assert vt_count_buttons(w, exited_row) == 2u64
+
+    let pending_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    pending_state.pending = Option.Some(PendingAction { id: "cid-0", verb: ActionVerb.Start })
+    let wp = vt_render(move pending_state, ui.tokens.Theme.Dark)
+    let primary_id = vt_row("cid-0").child("primary_cid-0")
+    let .Some(primary_ix) = wp.slab.shown.find(primary_id) else { assert false; return }
+    let t = tokens_for(ThemeMode.Dark)
+    assert wp.slab.shown.style[primary_ix].bg == .Some(t.surface_hover)
+    assert vt_low_contrast(wp, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wp, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+fn vt_check_empty(move s: AppState) {
+    let t = tokens_for(ThemeMode.Dark)
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert w.slab.v.decl.find(empty_id) is .Some(_)
+    assert vt_count_buttons(w, empty_id) == 1u64
+    let action_id = empty_id.child("empty_action")
+    let .Some(ax) = w.slab.shown.find(action_id) else { assert false; return }
+    assert w.slab.shown.style[ax].bg == .Some(t.accent)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "empty states each render exactly one primary action" {
+    vt_check_empty(move AppState {})
+    vt_check_empty(move AppState { state: UiState.Loading })
+    vt_check_empty(move AppState { state: UiState.Error { msg: "Podman isn't running" } })
+    vt_check_empty(move AppState { state: UiState.Running { containers: Vec.new<Container>() } })
+    let no_match_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    no_match_state.filter.filter_field.value = "does-not-exist"
+    vt_check_empty(move no_match_state)
+}
+
+test "inspector details and tabs render across themes" {
+    let tabs = [InspectorTab.Details, InspectorTab.Logs, InspectorTab.Inspect, InspectorTab.Metrics]
+    let texts = ["", "log output", "inspect output", "metrics output"]
+    for th in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+        for i in 0..tabs.len() {
+            let s = vt_state(vt_containers(3u64), if th is ui.tokens.Theme.Dark { ThemeMode.Dark } else { ThemeMode.Light })
+            s.mode = Mode.Inspect { id: "cid-0", name: "ctr-0", tab: tabs[i], text: texts[i].clone() }
+            let w = vt_render(move s, th)
+            let inspector = vt_main().child("inspector")
+            assert w.slab.v.decl.find(inspector) is .Some(_)
+            assert w.slab.v.decl.find(inspector.child("inspector_header").child("inspector_name")) is .Some(_)
+            assert w.slab.v.decl.find(inspector.child("inspector_tabs")) is .Some(_)
+            let panel = inspector.child("inspector_panel")
+            if tabs[i] is InspectorTab.Details {
+                assert w.slab.v.decl.find(panel.child("details_fields").child("detail_id")) is .Some(_)
+                assert w.slab.v.decl.find(panel.child("details_fields").child("detail_ports")) is .Some(_)
+            } else {
+                assert w.slab.v.decl.find(panel.child("inspector_text_scroll").child("inspector_text")) is .Some(_)
+            }
+            assert vt_low_contrast(w, th) == 0u64
+            assert ui.lint_layout(w, ui.LayoutLintConfig { theme: th }).len() == 0u64
+        }
+    }
+}
+
+test "exec terminal view and resource section views render cleanly" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.mode = Mode.Exec { session: new_exec_session(1u64, "cid-0", "ctr-0") }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let panel = vt_main().child("terminal_panel")
+    assert w.slab.v.decl.find(panel) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("terminal_hdr").child("terminal_hdr_actions").child("exec_close")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("terminal_input")) is .Some(_)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let light = AppState { section: Section.Images, section_text: "docker.io/library/demo:latest  cid  10MB", section_loaded: true, theme_mode: ThemeMode.Light }
+    let wl = vt_render(move light, ui.tokens.Theme.Light)
+    let section = vt_main().child("section_view")
+    assert wl.slab.v.decl.find(section.child("section_panel").child("section_scroll").child("section_text")) is .Some(_)
+    assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+}
+
+test "confirm remove dialog renders destructive actions and cancel" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let dialog = vt_root().child("confirm_remove_dialog")
+    let panel = dialog.child("center").child("middle").child("panel")
+    assert w.slab.v.decl.find(dialog) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("title")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("confirm_detail")) is .Some(_)
+    let confirm_id = panel.child("confirm_actions").child("confirm_remove")
+    assert w.slab.v.decl.find(confirm_id) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("confirm_actions").child("cancel_remove")) is .Some(_)
+    let .Some(ix) = w.slab.shown.find(confirm_id) else { assert false; return }
+    assert w.slab.shown.style[ix].bg == .Some(tokens_for(ThemeMode.Dark).danger_bg)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+
+    let sl = vt_state(vt_containers(3u64), ThemeMode.Light)
+    sl.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    let wl = vt_render(move sl, ui.tokens.Theme.Light)
+    assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+}
+
+test "row menu popover renders actions and hides invalid exec/restart" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.overlay = Overlay.RowMenu { id: "cid-0" }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let menu = vt_root().child("row_menu")
+    let panel = menu.child("frame").child("middle").child("panel")
+    assert w.slab.v.decl.find(menu) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_details")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_logs")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_inspect")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_metrics")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_exec")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_restart")) is .Some(_)
+    let remove_id = panel.child("menu_remove")
+    assert w.slab.v.decl.find(remove_id) is .Some(_)
+    let .Some(rm_ix) = w.slab.shown.find(remove_id) else { assert false; return }
+    assert w.slab.shown.style[rm_ix].bg == .Some(tokens_for(ThemeMode.Dark).danger_bg)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+
+    let exited = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    exited.overlay = Overlay.RowMenu { id: "cid-1" }
+    let we = vt_render(move exited, ui.tokens.Theme.Dark)
+    assert we.slab.v.decl.find(panel.child("menu_exec")) is .None
+    assert we.slab.v.decl.find(panel.child("menu_restart")) is .Some(_)
+
+    let created = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    created.overlay = Overlay.RowMenu { id: "cid-2" }
+    let wc = vt_render(move created, ui.tokens.Theme.Dark)
+    assert wc.slab.v.decl.find(panel.child("menu_exec")) is .None
+    assert wc.slab.v.decl.find(panel.child("menu_restart")) is .None
+
+    let light = vt_state(vt_containers(3u64), ThemeMode.Light)
+    light.overlay = Overlay.RowMenu { id: "cid-0" }
+    let wl = vt_render(move light, ui.tokens.Theme.Light)
+    assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+}
+
+test "palette overlay renders and Cmd-K / Ctrl-K route with arrows, enter, escape" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.overlay = Overlay.Palette { state: PaletteState {} }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let palette = vt_root().child("palette")
+    let panel = palette.child("frame").child("middle").child("panel")
+    assert w.slab.v.decl.find(palette) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("palette_query")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("palette_list_wrap").child("palette_list").child("cmd_0")) is .Some(_)
+    assert w.slab.v.decl.find(palette_query_key()) is .Some(_)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let filtered_state = vt_state(vt_containers(3u64), ThemeMode.Light)
+    let ps = PaletteState {}
+    ps.query_field.value = "METRICS"
+    filtered_state.overlay = Overlay.Palette { state: move ps }
+    let wf = vt_render(move filtered_state, ui.tokens.Theme.Light)
+    let flist = vt_root().child("palette").child("frame").child("middle").child("panel").child("palette_list_wrap").child("palette_list")
+    assert wf.slab.v.decl.find(flist.child("cmd_11")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_20")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_29")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_0")) is .None
+    assert vt_low_contrast(wf, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wf, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+
+    let keys = vt_KeyState {}
+    let wc = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+    wc.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Char { ch: 107u32 }, mods: ui.Mods { cmd: true } }, vt_key_draw, vt_key_on)
+    assert keys.palette_open
+    let sh_p = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_p, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Down }, vt_key_draw, vt_key_on)
+    assert keys.selected == 1u64
+    wc.input_with(mut keys, ui.Input.Key { key: .Up }, vt_key_draw, vt_key_on)
+    assert keys.selected == 0u64
+    wc.input_with(mut keys, ui.Input.Key { key: .Escape }, vt_key_draw, vt_key_on)
+    assert !keys.palette_open
+    let sh_c = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_c, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Char { ch: 107u32 }, mods: ui.Mods { ctrl: true } }, vt_key_draw, vt_key_on)
+    assert keys.palette_open
+    let sh_p2 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_p2, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Enter }, vt_key_draw, vt_key_on)
+    assert !keys.palette_open
+    assert keys.ran
+    let cmd0 = vt_root().child("palette").child("frame").child("middle").child("panel").child("palette_list_wrap").child("palette_list").child("cmd_0")
+    wc.input_with(mut keys, ui.Input.Key { key: .Char { ch: 107u32 }, mods: ui.Mods { cmd: true } }, vt_key_draw, vt_key_on)
+    let sh_p3 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_p3, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Activate { id: cmd0 }, vt_key_draw, vt_key_on)
+    assert !keys.palette_open
+    let sh_f = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_f, ui.OutlineText {}, vt_key_draw)
+    let nav_images = vt_sidebar().child("sidebar_top").child("nav").child("nav_images")
+    wc.input_with(mut keys, ui.Input.Activate { id: nav_images }, vt_key_draw, vt_key_on)
+    assert keys.section_routed
+    let sh_f2 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_f2, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Tab }, vt_key_draw, vt_key_on)
+    assert !wc.focused().is_none()
+}
+
+test "opening the palette keeps underlying row rects invariant" {
+    let s = vt_state(vt_containers(12u64), ThemeMode.Dark)
+    let w_before = vt_render(move s, ui.tokens.Theme.Dark)
+    let ids: Vec<ui.Id> = Vec.new()
+    for i in 0..12u64 {
+        ids.push(vt_row("cid-${i}"))
+    }
+    let before = ui.snapshot_rects(w_before, ids.view_of())
+
+    let with_palette = vt_state(vt_containers(12u64), ThemeMode.Dark)
+    with_palette.overlay = Overlay.Palette { state: PaletteState {} }
+    let w_after = vt_render(move with_palette, ui.tokens.Theme.Dark)
+    let after = ui.snapshot_rects(w_after, ids.view_of())
+    let out: Vec<ui.LayoutFinding> = Vec.new()
+    ui.lint_layout_invariance(before.view_of(), after.view_of(), 0.05, mut out)
+    assert out.len() == 0u64
+    assert after.len() >= 10u64
+}
+
+test "reduced motion snaps custom transitions in drawn controls" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.reduced_motion = true
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let refresh_id = vt_main().child("containers_view").child("toolbar").child("toolbar_actions").child("refresh")
+    let .Some(ix) = w.slab.shown.find(refresh_id) else { assert false; return }
+    assert w.slab.shown.style[ix].transition is .Snap
+
+    let normal = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let wn = vt_render(move normal, ui.tokens.Theme.Dark)
+    let .Some(ixn) = wn.slab.shown.find(refresh_id) else { assert false; return }
+    match wn.slab.shown.style[ixn].transition {
+        .Curve(spring) => assert spring.duration == 0.15
+        _ => assert false
+    }
+}
+
+test "optimistic actions and refresh validation helpers are pure and preserve state" {
+    assert optimistic_verb_label(ActionVerb.Start) == "starting"
+    assert optimistic_verb_label(ActionVerb.Stop) == "stopping"
+    assert optimistic_verb_label(ActionVerb.Restart) == "restarting"
+    assert optimistic_verb_label(ActionVerb.Remove) == "removing"
+    assert optimistic_action_label(ActionVerb.Start) == "Starting…"
+    assert optimistic_action_label(ActionVerb.Remove) == "Removing…"
+    assert action_valid_for_state(ActionVerb.Start, "exited")
+    assert !action_valid_for_state(ActionVerb.Start, "running")
+    assert action_valid_for_state(ActionVerb.Stop, "running")
+    assert !action_valid_for_state(ActionVerb.Stop, "created")
+    assert action_valid_for_state(ActionVerb.Restart, "exited")
+    assert !action_valid_for_state(ActionVerb.Restart, "created")
+    assert action_valid_for_state(ActionVerb.Remove, "running")
+    assert action_valid_for_state(ActionVerb.Remove, "created")
+    assert primary_verb_for_state("running") == ActionVerb.Stop
+    assert primary_verb_for_state("exited") == ActionVerb.Start
+    let pending = PendingAction { id: "cid-0", verb: ActionVerb.Stop }
+    assert active_pending_verb(Option.Some(pending), "cid-0") is .Some(ActionVerb.Stop)
+    assert active_pending_verb(Option.None, "cid-0") is .None
+
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let cmds = ui.Cmds.new<Msg>()
+    begin_pending_action(mut s, "cid-1", ActionVerb.Start, mut cmds)
+    match s.pending {
+        .Some(p) => {
+            assert p.id == "cid-1"
+            assert p.verb is ActionVerb.Start
+        }
+        .None => assert false
+    }
+    assert cmds.len() == 1u64
+    let effect = cmds.pop()
+    match effect {
+        .Some(e) => match e {
+            ui.Effect.After { delay_ns, msg } => {
+                assert delay_ns == 1_000_000u64
+                assert delay_ns < 100_000_000u64
+                match msg {
+                    Msg.ActionFinish { id, verb } => {
+                        assert id == "cid-1"
+                        assert verb is ActionVerb.Start
+                    }
+                    _ => assert false
+                }
+            }
+            _ => assert false
+        }
+        .None => assert false
+    }
+    let duplicate_cmds = ui.Cmds.new<Msg>()
+    begin_pending_action(mut s, "cid-0", ActionVerb.Stop, mut duplicate_cmds)
+    assert duplicate_cmds.len() == 0u64
+    match s.pending {
+        .Some(p) => assert p.id == "cid-1"
+        .None => assert false
+    }
+
+    assert refresh_starts_loading(UiState.Idle)
+    assert !refresh_starts_loading(UiState.Loading)
+    assert !refresh_starts_loading(UiState.Error { msg: "down" })
+    let containers = vt_containers(3u64)
+    let kept_mode = mode_after_refresh(Mode.Inspect { id: "cid-0", name: "ctr-0", tab: InspectorTab.Logs, text: "logs" }, containers)
+    match kept_mode {
+        Mode.Inspect { id, name, tab, text } => {
+            assert id == "cid-0" && name == "ctr-0" && text == "logs"
+            assert tab is InspectorTab.Logs
+        }
+        _ => assert false
+    }
+    let dropped_mode = mode_after_refresh(Mode.Inspect { id: "missing", name: "x", tab: InspectorTab.Metrics, text: "m" }, containers)
+    assert dropped_mode is Mode.Browse
+    let kept_confirm = mode_after_refresh(Mode.ConfirmRemove { id: "cid-2", name: "ctr-2" }, containers)
+    match kept_confirm {
+        Mode.ConfirmRemove { id, name } => assert id == "cid-2" && name == "ctr-2"
+        _ => assert false
+    }
+    let dropped_confirm = mode_after_refresh(Mode.ConfirmRemove { id: "missing", name: "x" }, containers)
+    assert dropped_confirm is Mode.Browse
+    let kept_overlay = overlay_after_refresh(Overlay.RowMenu { id: "cid-1" }, containers)
+    match kept_overlay {
+        Overlay.RowMenu { id } => assert id == "cid-1"
+        _ => assert false
+    }
+    let dropped_overlay = overlay_after_refresh(Overlay.RowMenu { id: "missing" }, containers)
+    assert dropped_overlay is Overlay.None
+    let kept_palette = overlay_after_refresh(Overlay.Palette { state: PaletteState {} }, containers)
+    assert kept_palette is Overlay.Palette { .. }
+    cleanup_state(move s)
+}
+
+test "palette commands cover every container action and globals with case-insensitive filtering" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let commands = palette_commands(s)
+    assert commands.len() == 8u64 + 3u64 * 9u64
+    let has_label = for c in commands { if c.label == "Refresh" { break true } } else { false }
+    assert has_label
+    let has_images = for c in commands { if c.label == "Go to Images" { break true } } else { false }
+    assert has_images
+    let has_theme = for c in commands { if c.label == "Toggle theme" { break true } } else { false }
+    assert has_theme
+    let has_motion = for c in commands { if c.label == "Toggle reduced motion" { break true } } else { false }
+    assert has_motion
+    let actions = ["Details", "Logs", "Inspect", "Metrics", "Exec", "Start", "Stop", "Restart", "Remove"]
+    for i in 0..3u64 {
+        let name = "ctr-${i}"
+        for action in actions {
+            let label = "${action} ${name}"
+            let found = for c in commands { if c.label == label { break true } } else { false }
+            assert found
+        }
+    }
+    assert palette_match("Start web-app", "START")
+    assert palette_match("Start web-app", "web")
+    assert palette_match("Start web-app", "  Web-App  ")
+    assert !palette_match("Start web-app", "stop")
+    assert palette_match("Anything", "")
+    let filtered = palette_filter_indices(commands, "WEB")
+    assert filtered.len() == 0u64
+    let filtered_metrics = palette_filter_indices(commands, "METRICS")
+    assert filtered_metrics.len() == 3u64
+    assert palette_move_selected(0u64, 3u64, 1i64) == 1u64
+    assert palette_move_selected(2u64, 3u64, 1i64) == 0u64
+    assert palette_move_selected(0u64, 3u64, -1i64) == 2u64
+    assert palette_move_selected(5u64, 0u64, 1i64) == 0u64
+    cleanup_state(move s)
+}

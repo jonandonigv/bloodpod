@@ -1,0 +1,112 @@
+namespace app
+
+@derive(Copy, Eq, Show)
+pub enum ThemeMode { Dark, Light }
+
+pub const TYPE_SM: f32 = 11.0
+pub const TYPE_MD: f32 = 13.0
+pub const TYPE_LG: f32 = 16.0
+
+pub const RADIUS_SM: f32 = 4.0
+pub const RADIUS_MD: f32 = 6.0
+pub const RADIUS_LG: f32 = 8.0
+
+pub const SPACE_4: f32 = 4.0
+pub const SPACE_8: f32 = 8.0
+pub const SPACE_12: f32 = 12.0
+pub const SPACE_16: f32 = 16.0
+pub const SPACE_24: f32 = 24.0
+
+pub const ACTION_DELAY_NS: i64 = 1_000_000i64
+
+pub struct DesignTokens {
+    pub theme: ui.tokens.Theme
+    pub bg: ui.Color
+    pub sidebar: ui.Color
+    pub surface: ui.Color
+    pub surface_hover: ui.Color
+    pub surface_pressed: ui.Color
+    pub accent: ui.Color
+    pub accent_text: ui.Color
+    pub accent_soft: ui.Color
+    pub border: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub danger_text: ui.Color
+    pub danger_bg: ui.Color
+    pub ok_text: ui.Color
+    pub ok_bg: ui.Color
+    pub warn_text: ui.Color
+    pub warn_bg: ui.Color
+}
+
+priv fn rgb(rgb: u32) -> ui.Color {
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+pub fn tokens_for(mode: ThemeMode) -> DesignTokens {
+    match mode {
+        ThemeMode.Dark => DesignTokens {
+            theme: ui.tokens.Theme.Dark
+            bg: rgb(0x111113u32)
+            sidebar: rgb(0x0d0d0fu32)
+            surface: rgb(0x18181cu32)
+            surface_hover: rgb(0x24242au32)
+            surface_pressed: rgb(0x2c2c34u32)
+            accent: rgb(0xc81e1eu32)
+            accent_text: rgb(0xffffffu32)
+            accent_soft: rgb(0x2e1517u32)
+            border: rgb(0x34343cu32)
+            text: rgb(0xf4f4f5u32)
+            muted: rgb(0xb4b4beu32)
+            danger_text: rgb(0xff9b93u32)
+            danger_bg: rgb(0x3a1b1bu32)
+            ok_text: rgb(0x86d99au32)
+            ok_bg: rgb(0x173121u32)
+            warn_text: rgb(0xf0c36au32)
+            warn_bg: rgb(0x382b14u32)
+        }
+        ThemeMode.Light => DesignTokens {
+            theme: ui.tokens.Theme.Light
+            bg: rgb(0xffffffu32)
+            sidebar: rgb(0xf6f6f7u32)
+            surface: rgb(0xffffffu32)
+            surface_hover: rgb(0xf0f0f2u32)
+            surface_pressed: rgb(0xe4e4e7u32)
+            accent: rgb(0xb91c1cu32)
+            accent_text: rgb(0xffffffu32)
+            accent_soft: rgb(0xfee2e2u32)
+            border: rgb(0xd4d4d8u32)
+            text: rgb(0x18181bu32)
+            muted: rgb(0x52525bu32)
+            danger_text: rgb(0x991b1bu32)
+            danger_bg: rgb(0xfee2e2u32)
+            ok_text: rgb(0x166534u32)
+            ok_bg: rgb(0xdcfce7u32)
+            warn_text: rgb(0x854d0eu32)
+            warn_bg: rgb(0xfef3c7u32)
+        }
+    }
+}
+
+pub fn transition_for(reduced_motion: bool) -> ui.Transition {
+    if reduced_motion { .Snap } else { .Curve(ui.motion.LEAD.enter) }
+}
+
+pub fn motion_pref_for(reduced_motion: bool) -> ui.MotionPref {
+    if reduced_motion { .Reduced } else { .Full }
+}
+
+pub fn is_reduced_motion(s: AppState) -> bool {
+    s.reduced_motion
+}
+
+pub fn badge_palette(t: DesignTokens, tone: ui.kit.BadgeTone) -> (ui.Color, ui.Color) {
+    match tone {
+        ui.kit.BadgeTone.Ok => (t.ok_bg, t.ok_text)
+        ui.kit.BadgeTone.Danger => (t.danger_bg, t.danger_text)
+        ui.kit.BadgeTone.Warn => (t.warn_bg, t.warn_text)
+        ui.kit.BadgeTone.Accent => (t.accent_soft, t.text)
+        _ => (t.surface_hover, t.muted)
+    }
+}
