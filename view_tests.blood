@@ -71,7 +71,10 @@ fn vt_key_draw(k: vt_KeyState, mut v: ui.View<Msg>) {
 fn vt_key_on(mut k: vt_KeyState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         Msg.PaletteOpen => { k.palette_open = true }
-        Msg.PaletteClose | Msg.OverlayClose | Msg.PaletteRun | Msg.PaletteRunAt { index: _ } => {
+        Msg.PaletteClose | Msg.OverlayClose => {
+            k.palette_open = false
+        }
+        Msg.PaletteRun | Msg.PaletteRunAt { index: _ } => {
             k.palette_open = false
             k.ran = true
         }
@@ -382,8 +385,8 @@ test "palette overlay renders and Cmd-K / Ctrl-K route with arrows, enter, escap
     let wf = vt_render(move filtered_state, ui.tokens.Theme.Light)
     let flist = vt_root().child("palette").child("frame").child("middle").child("panel").child("palette_list_wrap").child("palette_list")
     assert wf.slab.v.decl.find(flist.child("cmd_11")) is .Some(_)
-    assert wf.slab.v.decl.find(flist.child("cmd_20")) is .Some(_)
-    assert wf.slab.v.decl.find(flist.child("cmd_29")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_19")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_26")) is .Some(_)
     assert wf.slab.v.decl.find(flist.child("cmd_0")) is .None
     assert vt_low_contrast(wf, ui.tokens.Theme.Light) == 0u64
     assert ui.lint_layout(wf, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
@@ -403,6 +406,7 @@ test "palette overlay renders and Cmd-K / Ctrl-K route with arrows, enter, escap
     assert keys.selected == 0u64
     wc.input_with(mut keys, ui.Input.Key { key: .Escape }, vt_key_draw, vt_key_on)
     assert !keys.palette_open
+    assert !keys.ran
     let sh_c = ui.Window.headless(.Dark)
     let _ = wc.step_with(keys, mut sh_c, ui.OutlineText {}, vt_key_draw)
     wc.input_with(mut keys, ui.Input.Key { key: .Char { ch: 107u32 }, mods: ui.Mods { ctrl: true } }, vt_key_draw, vt_key_on)
@@ -463,6 +467,15 @@ test "reduced motion snaps custom transitions in drawn controls" {
         .Curve(spring) => assert spring.duration == 0.15
         _ => assert false
     }
+    let refresh_style = wn.slab.shown.style[ixn]
+    assert refresh_style.hover_bg is .Some(_)
+    assert refresh_style.pressed_bg is .Some(_)
+    assert !refresh_style.focus_for.is_none()
+    let .Some(rix) = wn.slab.shown.find(vt_row("cid-0")) else { assert false; return }
+    let row_style = wn.slab.shown.style[rix]
+    assert row_style.hover_bg is .Some(_)
+    assert row_style.pressed_bg is .Some(_)
+    assert !row_style.focus_for.is_none()
 }
 
 test "optimistic actions and refresh validation helpers are pure and preserve state" {
@@ -501,7 +514,7 @@ test "optimistic actions and refresh validation helpers are pure and preserve st
     match effect {
         .Some(e) => match e {
             ui.Effect.After { delay_ns, msg } => {
-                assert delay_ns == 1_000_000u64
+                assert delay_ns == 16_000_000u64
                 assert delay_ns < 100_000_000u64
                 match msg {
                     Msg.ActionFinish { id, verb } => {
@@ -556,10 +569,89 @@ test "optimistic actions and refresh validation helpers are pure and preserve st
     cleanup_state(move s)
 }
 
+fn vt_has_cmd(commands: Vec<PaletteCommand>, label: str) -> bool {
+    for c in commands {
+        if c.label == label { return true }
+    }
+    false
+}
+
+test "redraw preserves filter focus and refreshing keeps rows rendered" {
+    let keys = vt_KeyState {}
+    let wc = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+    wc.prefer(.Instant)
+    let sh0 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh0, ui.OutlineText {}, vt_key_draw)
+    let filter_id = vt_main().child("containers_view").child("toolbar").child("toolbar_filters").child("filter_text")
+    wc.input_with(mut keys, ui.Input.Focus { id: filter_id }, vt_key_draw, vt_key_on)
+    assert wc.focused() == filter_id
+    let sh1 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh1, ui.OutlineText {}, vt_key_draw)
+    assert wc.focused() == filter_id
+
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.refreshing = true
+    s.filter.filter_field.value = "ctr-1"
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    assert w.slab.v.decl.find(vt_row("cid-1")) is .Some(_)
+    assert w.slab.v.decl.find(vt_row("cid-0")) is .None
+    let refreshing_id = vt_main().child("containers_view").child("toolbar").child("toolbar_actions").child("refreshing_label")
+    assert w.slab.v.decl.find(refreshing_id) is .Some(_)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "real update routes palette, guards invalid exec, and starts optimistic pending" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess } {
+            let s = AppState {}
+            s.state = UiState.Running { containers: vt_containers(3u64) }
+            s.section_loaded = true
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteOpen, mut cmds)
+            assert cmds.len() == 1u64
+            match s.overlay {
+                Overlay.Palette { state } => assert state.selected == 0u64
+                _ => assert false
+            }
+            let cmds_move = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteMove { delta: 1 }, mut cmds_move)
+            match s.overlay {
+                Overlay.Palette { state } => assert state.selected == 1u64
+                _ => assert false
+            }
+            let ps = PaletteState {}
+            ps.query_field.value = "Toggle theme"
+            s.overlay = Overlay.Palette { state: move ps }
+            let cmds_run = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteRun, mut cmds_run)
+            assert s.theme_mode is ThemeMode.Light
+            assert s.overlay is Overlay.None
+            s.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+            let cmds_guard = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteOpen, mut cmds_guard)
+            assert s.overlay is Overlay.None
+            s.mode = Mode.Browse
+            let cmds_exec = ui.Cmds.new<Msg>()
+            on(mut s, Msg.ExecOpen { id: "cid-1", name: "ctr-1" }, mut cmds_exec)
+            assert s.mode is Mode.Browse
+            assert s.exec_seq == 0u64
+            let cmds_start = ui.Cmds.new<Msg>()
+            on(mut s, Msg.Start { id: "cid-1" }, mut cmds_start)
+            assert cmds_start.len() == 1u64
+            match s.pending {
+                .Some(p) => assert p.id == "cid-1" && p.verb is ActionVerb.Start
+                .None => assert false
+            }
+            cleanup_state(move s)
+        }
+    }
+}
+
 test "palette commands cover every container action and globals with case-insensitive filtering" {
     let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
     let commands = palette_commands(s)
-    assert commands.len() == 8u64 + 3u64 * 9u64
+    assert commands.len() == 29u64
     let has_label = for c in commands { if c.label == "Refresh" { break true } } else { false }
     assert has_label
     let has_images = for c in commands { if c.label == "Go to Images" { break true } } else { false }
@@ -568,15 +660,25 @@ test "palette commands cover every container action and globals with case-insens
     assert has_theme
     let has_motion = for c in commands { if c.label == "Toggle reduced motion" { break true } } else { false }
     assert has_motion
-    let actions = ["Details", "Logs", "Inspect", "Metrics", "Exec", "Start", "Stop", "Restart", "Remove"]
+    let core = ["Details", "Logs", "Inspect", "Metrics", "Remove"]
     for i in 0..3u64 {
         let name = "ctr-${i}"
-        for action in actions {
-            let label = "${action} ${name}"
-            let found = for c in commands { if c.label == label { break true } } else { false }
-            assert found
+        for action in core {
+            assert vt_has_cmd(commands, "${action} ${name}")
         }
     }
+    assert vt_has_cmd(commands, "Exec ctr-0")
+    assert vt_has_cmd(commands, "Stop ctr-0")
+    assert vt_has_cmd(commands, "Restart ctr-0")
+    assert !vt_has_cmd(commands, "Start ctr-0")
+    assert !vt_has_cmd(commands, "Exec ctr-1")
+    assert !vt_has_cmd(commands, "Stop ctr-1")
+    assert vt_has_cmd(commands, "Start ctr-1")
+    assert vt_has_cmd(commands, "Restart ctr-1")
+    assert !vt_has_cmd(commands, "Exec ctr-2")
+    assert !vt_has_cmd(commands, "Stop ctr-2")
+    assert !vt_has_cmd(commands, "Restart ctr-2")
+    assert vt_has_cmd(commands, "Start ctr-2")
     assert palette_match("Start web-app", "START")
     assert palette_match("Start web-app", "web")
     assert palette_match("Start web-app", "  Web-App  ")

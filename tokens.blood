@@ -17,7 +17,7 @@ pub const SPACE_12: f32 = 12.0
 pub const SPACE_16: f32 = 16.0
 pub const SPACE_24: f32 = 24.0
 
-pub const ACTION_DELAY_NS: i64 = 1_000_000i64
+pub const ACTION_DELAY_NS: i64 = 16_000_000i64
 
 pub struct DesignTokens {
     pub theme: ui.tokens.Theme
@@ -53,9 +53,9 @@ pub fn tokens_for(mode: ThemeMode) -> DesignTokens {
             surface: rgb(0x18181cu32)
             surface_hover: rgb(0x24242au32)
             surface_pressed: rgb(0x2c2c34u32)
-            accent: rgb(0xc81e1eu32)
+            accent: rgb(0x2563ebu32)
             accent_text: rgb(0xffffffu32)
-            accent_soft: rgb(0x2e1517u32)
+            accent_soft: rgb(0x1e2a44u32)
             border: rgb(0x34343cu32)
             text: rgb(0xf4f4f5u32)
             muted: rgb(0xb4b4beu32)
@@ -73,9 +73,9 @@ pub fn tokens_for(mode: ThemeMode) -> DesignTokens {
             surface: rgb(0xffffffu32)
             surface_hover: rgb(0xf0f0f2u32)
             surface_pressed: rgb(0xe4e4e7u32)
-            accent: rgb(0xb91c1cu32)
+            accent: rgb(0x1d4ed8u32)
             accent_text: rgb(0xffffffu32)
-            accent_soft: rgb(0xfee2e2u32)
+            accent_soft: rgb(0xdbeafeu32)
             border: rgb(0xd4d4d8u32)
             text: rgb(0x18181bu32)
             muted: rgb(0x52525bu32)

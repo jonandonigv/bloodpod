@@ -18,9 +18,9 @@ fn perform_action(id: str, verb: ActionVerb) -> bool needs { std.sys.Host, std.s
 }
 
 fn finish_pending_action(mut s: AppState, id: str, verb: ActionVerb) needs { std.sys.Host, std.sys.Process, TraySys } {
-    s.pending = Option.None
     let ok: bool = perform_action(id, verb)
     refresh(mut s)
+    s.pending = Option.None
     if !ok {
         s.action_error = "${event_verb_label(verb)} failed"
     } else {
@@ -376,8 +376,13 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             s.overlay = Overlay.None
         }
         Msg.PaletteOpen => {
-            s.overlay = Overlay.Palette { state: PaletteState {} }
-            cmds.focus(palette_query_key())
+            match s.mode {
+                Mode.Browse | Mode.Inspect { .. } => {
+                    s.overlay = Overlay.Palette { state: PaletteState {} }
+                    cmds.focus(palette_query_key())
+                }
+                _ => {}
+            }
         }
         Msg.PaletteClose => {
             s.overlay = Overlay.None
@@ -547,22 +552,31 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             refresh(mut s)
         }
         Msg.ExecOpen { id, name } => {
-            s.overlay = Overlay.None
-            s.exec_seq = s.exec_seq + 1u64
-            let session: ExecSession = new_exec_session(s.exec_seq, id, name)
-            replace_mode(mut s, Mode.Exec { session: move session })
-            send_command(s, TerminalCommand.Open {
-                session: s.exec_seq,
-                container_id: id,
-                container_name: name,
-                rows: EXEC_ROWS,
-                cols: EXEC_COLS,
-            })
-            if !s.exec_poll_active {
-                s.exec_poll_active = true
-                cmds.after(exec_poll_interval(), Msg.ExecPoll)
+            let allowed: bool = match s.state {
+                UiState.Running { containers } => match find_container(containers, id) {
+                    .Some(c) => c.State == "running"
+                    .None => false
+                }
+                _ => false
             }
-            cmds.focus(exec_input_key())
+            if allowed {
+                s.overlay = Overlay.None
+                s.exec_seq = s.exec_seq + 1u64
+                let session: ExecSession = new_exec_session(s.exec_seq, id, name)
+                replace_mode(mut s, Mode.Exec { session: move session })
+                send_command(s, TerminalCommand.Open {
+                    session: s.exec_seq,
+                    container_id: id,
+                    container_name: name,
+                    rows: EXEC_ROWS,
+                    cols: EXEC_COLS,
+                })
+                if !s.exec_poll_active {
+                    s.exec_poll_active = true
+                    cmds.after(exec_poll_interval(), Msg.ExecPoll)
+                }
+                cmds.focus(exec_input_key())
+            }
         }
         Msg.ExecClose => {
             if active_exec_seq(s) is .Some(seq) {
