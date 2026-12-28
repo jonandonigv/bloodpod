@@ -12,7 +12,15 @@ fn run_ui_loop(
     while !r.should_exit() {
         clean = false
         r.sh.clear()
-        r.sh.window(ui.app.MAIN, "bloodpod", 760.0, 520.0)
+        let window_tokens = tokens_for(s.theme_mode)
+        r.sh.window_with(ui.app.MAIN, "bloodpod", ui.app.WindowSpec {
+            kind: .Standard {
+                initial_size: ui.app.Size.new(760.0, 520.0)
+                min: .Some(ui.app.Size.new(640.0, 420.0))
+            }
+            theme: window_tokens.theme
+            motion: motion_pref_for(is_reduced_motion(s))
+        })
         r.sh.every("auto_refresh", std.time.Duration { ns: 5000000000i64 }, Msg.Tick)
         r.reconcile_windows()
         if !opened {

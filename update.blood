@@ -1,34 +1,67 @@
 namespace app
 
-fn do_action(mut s: AppState, id: str, verb: str) needs { std.sys.Host, std.sys.Process, TraySys } {
-    s.working = id.clone()
+fn exec_input_key() -> ui.Id {
+    ui.key("root").child("frame").child("main").child("terminal_panel").child("terminal_input")
+}
+
+fn palette_query_key() -> ui.Id {
+    ui.key("root").child("palette").child("frame").child("middle").child("panel").child("palette_query")
+}
+
+fn perform_action(id: str, verb: ActionVerb) -> bool needs { std.sys.Host, std.sys.Process } {
+    match verb {
+        ActionVerb.Start => podman_start(id)
+        ActionVerb.Stop => podman_stop(id)
+        ActionVerb.Restart => podman_restart(id)
+        ActionVerb.Remove => podman_rm(id)
+    }
+}
+
+fn finish_pending_action(mut s: AppState, id: str, verb: ActionVerb) needs { std.sys.Host, std.sys.Process, TraySys } {
+    let ok: bool = perform_action(id, verb)
+    refresh(mut s)
+    s.pending = Option.None
+    if !ok {
+        s.action_error = "${event_verb_label(verb)} failed"
+    } else {
+        s.last_action = action_done_label(verb)
+    }
+}
+
+fn begin_pending_action(mut s: AppState, id: str, verb: ActionVerb, mut cmds: ui.Cmds<Msg>) {
+    if s.pending is .Some(_) {
+        return
+    }
+    match s.state {
+        UiState.Running { containers } => {
+            let .Some(c) = find_container(containers, id) else {
+                return
+            }
+            if !action_valid_for_state(verb, c.State) {
+                return
+            }
+        }
+        _ => {
+            return
+        }
+    }
     s.action_error = ""
     s.last_action = ""
-    let ok = if verb == "start" { podman_start(id.clone()) }
-        else if verb == "stop" { podman_stop(id.clone()) }
-        else if verb == "restart" { podman_restart(id.clone()) }
-        else if verb == "rm" { podman_rm(id.clone()) }
-        else { true }
-    s.working = ""
-    refresh(mut s)
-    if !ok {
-        s.action_error = "${verb} failed"
-    } else {
-        if verb == "start" { s.last_action = "started" }
-        else if verb == "stop" { s.last_action = "stopped" }
-        else if verb == "restart" { s.last_action = "restarted" }
-        else if verb == "rm" { s.last_action = "removed" }
-    }
+    s.pending = Option.Some(PendingAction { id: id.clone(), verb })
+    cmds.after(std.time.Duration { ns: ACTION_DELAY_NS }, Msg.ActionFinish { id: id.clone(), verb })
 }
 
 fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
     s.refresh_token = s.refresh_token + 1u64
-    s.state = UiState.Loading
+    if refresh_starts_loading(s.state) {
+        s.state = UiState.Loading
+    } else {
+        s.refreshing = true
+    }
     s.action_error = ""
     s.last_action = ""
-    s.view_mode = ViewMode.None
-    // Real Podman integration (0.2.0 slice 1)
     if !podman_available() {
+        s.refreshing = false
         s.state = UiState.Error { msg: "Podman isn't running" }
         s.tray = TrayStatus.Offline
         sync_tray(s.tray)
@@ -37,6 +70,12 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
     }
     let containers = podman_containers()
     s.tray = tray_status_of(containers)
+    let placeholder_mode: Mode = Mode.Browse
+    let old_mode: Mode = std.mem.replace(mut s.mode, move placeholder_mode)
+    s.mode = mode_after_refresh(move old_mode, containers)
+    let placeholder_overlay: Overlay = Overlay.None
+    let old_overlay: Overlay = std.mem.replace(mut s.overlay, move placeholder_overlay)
+    s.overlay = overlay_after_refresh(move old_overlay, containers)
     s.state = UiState.Running { containers }
     sync_tray(s.tray)
     if !s.config_loaded {
@@ -46,13 +85,59 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
         }
         s.config_loaded = true
     }
+    if s.section == Section.Containers {
+        s.section_text = ""
+    } else {
+        s.section_text = load_section_text(s.section)
+    }
+    s.section_loaded = true
+    s.refreshing = false
     s.last_updated = "refreshed"
+}
+
+fn inspector_tab_text(tab: InspectorTab, id: str) -> str needs { std.sys.Host, std.sys.Process } {
+    match tab {
+        InspectorTab.Details => ""
+        InspectorTab.Logs => podman_logs(id)
+        InspectorTab.Inspect => podman_inspect(id)
+        InspectorTab.Metrics => podman_stats(id)
+    }
+}
+
+fn active_exec_seq(s: AppState) -> Option<u64> {
+    match s.mode {
+        Mode.Exec { session } => .Some(session.seq)
+        _ => .None
+    }
 }
 
 fn send_command(s: AppState, move cmd: TerminalCommand) {
     if s.exec_commands is .Some(sink) {
         let _ = sink.try_send(move cmd)
     }
+}
+
+fn replace_mode(mut s: AppState, move next: Mode) {
+    if active_exec_seq(s) is .Some(seq) {
+        send_command(s, TerminalCommand.Close { session: seq })
+    }
+    s.mode = move next
+}
+
+fn take_exec(mut s: AppState) -> Option<ExecSession> {
+    let placeholder: Mode = Mode.Browse
+    let prev: Mode = std.mem.replace(mut s.mode, move placeholder)
+    match move prev {
+        Mode.Exec { session } => Option.Some(move session)
+        other => {
+            s.mode = move other
+            Option.None
+        }
+    }
+}
+
+fn put_exec(mut s: AppState, move ex: ExecSession) {
+    s.mode = Mode.Exec { session: move ex }
 }
 
 fn process_pane_actions(s: AppState, seq: u64, move actions: Vec<ui.terminal.PaneAction>) -> bool {
@@ -136,8 +221,7 @@ fn apply_pane_input_ex(
 
 fn apply_pane_input(mut s: AppState, move input: ui.terminal.PaneInput) needs { std.sys.Clock, std.sys.Host, std.sys.Process } {
     let now: u64 = std.sys.Clock.now()
-    let placeholder: Option<ExecSession> = Option.None
-    let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
+    let taken: Option<ExecSession> = take_exec(mut s)
     let want_paste: bool = false
     let next_opt: Option<ExecSession> = match move taken {
         .Some(ex) => {
@@ -146,7 +230,10 @@ fn apply_pane_input(mut s: AppState, move input: ui.terminal.PaneInput) needs { 
         }
         .None => Option.None
     }
-    s.exec = move next_opt
+    match move next_opt {
+        .Some(ex) => put_exec(mut s, move ex)
+        .None => {}
+    }
     if want_paste {
         paste_to_exec(mut s)
     }
@@ -169,8 +256,7 @@ fn handle_terminal_input(mut s: AppState, move input: TermInput) needs { std.sys
         return
     }
     let now: u64 = std.sys.Clock.now()
-    let placeholder: Option<ExecSession> = Option.None
-    let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
+    let taken: Option<ExecSession> = take_exec(mut s)
     let want_paste: bool = false
     let next_opt: Option<ExecSession> = match move taken {
         .Some(ex) => {
@@ -189,7 +275,10 @@ fn handle_terminal_input(mut s: AppState, move input: TermInput) needs { std.sys
         }
         .None => Option.None
     }
-    s.exec = move next_opt
+    match move next_opt {
+        .Some(ex) => put_exec(mut s, move ex)
+        .None => {}
+    }
     if want_paste {
         paste_to_exec(mut s)
     }
@@ -197,8 +286,7 @@ fn handle_terminal_input(mut s: AppState, move input: TermInput) needs { std.sys
 
 fn exec_poll(mut s: AppState) needs { std.sys.Clock, std.sys.Host, std.sys.Process } {
     let now: u64 = std.sys.Clock.now()
-    let placeholder: Option<ExecSession> = Option.None
-    let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
+    let taken: Option<ExecSession> = take_exec(mut s)
     let want_paste: bool = false
     let next_opt: Option<ExecSession> = match move taken {
         .Some(ex) => {
@@ -227,10 +315,18 @@ fn exec_poll(mut s: AppState) needs { std.sys.Clock, std.sys.Host, std.sys.Proce
         }
         .None => Option.None
     }
-    s.exec = move next_opt
+    match move next_opt {
+        .Some(ex) => put_exec(mut s, move ex)
+        .None => {}
+    }
     if want_paste {
         paste_to_exec(mut s)
     }
+}
+
+fn run_palette_message(mut s: AppState, move inner: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    s.overlay = Overlay.None
+    on(mut s, move inner, mut cmds)
 }
 
 fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
@@ -243,59 +339,184 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
                 refresh(mut s)
             }
         }
-        Msg.Select { id } => {
-            if s.selected == id {
-                s.selected = ""
+        Msg.SelectSection { section } => {
+            s.overlay = Overlay.None
+            s.section = section
+            replace_mode(mut s, Mode.Browse)
+            if section == Section.Containers {
+                s.section_text = ""
             } else {
-                s.selected = id
+                s.section_text = load_section_text(section)
+            }
+            s.section_loaded = true
+        }
+        Msg.ToggleTheme => {
+            s.overlay = Overlay.None
+            if s.theme_mode == ThemeMode.Dark {
+                s.theme_mode = ThemeMode.Light
+            } else {
+                s.theme_mode = ThemeMode.Dark
             }
         }
-        Msg.Start { id } => do_action(mut s, id, "start")
-        Msg.Stop { id } => do_action(mut s, id, "stop")
-        Msg.Restart { id } => do_action(mut s, id, "restart")
+        Msg.ToggleMotion => {
+            s.overlay = Overlay.None
+            s.reduced_motion = !s.reduced_motion
+        }
+        Msg.OpenRowMenu { id } => {
+            match s.state {
+                UiState.Running { containers } => {
+                    if container_exists(containers, id) {
+                        s.overlay = Overlay.RowMenu { id }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Msg.OverlayClose => {
+            s.overlay = Overlay.None
+        }
+        Msg.PaletteOpen => {
+            match s.mode {
+                Mode.Browse | Mode.Inspect { .. } => {
+                    s.overlay = Overlay.Palette { state: PaletteState {} }
+                    cmds.focus(palette_query_key())
+                }
+                _ => {}
+            }
+        }
+        Msg.PaletteClose => {
+            s.overlay = Overlay.None
+        }
+        Msg.PaletteChange { change } => {
+            let placeholder: Overlay = Overlay.None
+            let old: Overlay = std.mem.replace(mut s.overlay, move placeholder)
+            let next: Overlay = match move old {
+                Overlay.Palette { state } => {
+                    let _ = state.query_field.apply_change(change)
+                    state.selected = 0u64
+                    Overlay.Palette { state: move state }
+                }
+                other => other
+            }
+            s.overlay = move next
+        }
+        Msg.PaletteMove { delta } => {
+            let placeholder: Overlay = Overlay.None
+            let old: Overlay = std.mem.replace(mut s.overlay, move placeholder)
+            let next: Overlay = match move old {
+                Overlay.Palette { state } => {
+                    let commands = palette_commands(s)
+                    let filtered = palette_filter_indices(commands, state.query_field.value)
+                    state.selected = palette_move_selected(state.selected, filtered.len(), delta)
+                    Overlay.Palette { state: move state }
+                }
+                other => other
+            }
+            s.overlay = move next
+        }
+        Msg.PaletteRun => {
+            let placeholder: Overlay = Overlay.None
+            let old: Overlay = std.mem.replace(mut s.overlay, move placeholder)
+            let run_opt: Option<Msg> = match move old {
+                Overlay.Palette { state } => {
+                    let commands = palette_commands(s)
+                    let filtered = palette_filter_indices(commands, state.query_field.value)
+                    if filtered.is_empty() {
+                        Option.None
+                    } else {
+                        let sel: u64 = state.selected % filtered.len()
+                        let full_ix: u64 = filtered[sel]
+                        Option.Some(palette_command_msg(commands[full_ix]))
+                    }
+                }
+                other => {
+                    s.overlay = move other
+                    Option.None
+                }
+            }
+            match move run_opt {
+                .Some(inner) => run_palette_message(mut s, move inner, mut cmds)
+                .None => {}
+            }
+        }
+        Msg.PaletteRunAt { index } => {
+            let commands = palette_commands(s)
+            if index < commands.len() {
+                let inner: Msg = palette_command_msg(commands[index])
+                run_palette_message(mut s, move inner, mut cmds)
+            }
+        }
+        Msg.OpenInspector { id, tab } => {
+            s.overlay = Overlay.None
+            match s.state {
+                UiState.Running { containers } => {
+                    if container_exists(containers, id) {
+                        let name: str = container_name(containers, id)
+                        let text: str = inspector_tab_text(tab, id)
+                        replace_mode(mut s, Mode.Inspect { id: id.clone(), name, tab, text })
+                    }
+                }
+                _ => {}
+            }
+        }
+        Msg.InspectorTab { tab } => {
+            let placeholder: Mode = Mode.Browse
+            let old: Mode = std.mem.replace(mut s.mode, move placeholder)
+            let next: Mode = match move old {
+                Mode.Inspect { id, name, tab: _, text: _ } => {
+                    let text: str = inspector_tab_text(tab, id)
+                    Mode.Inspect { id, name, tab, text }
+                }
+                other => other
+            }
+            s.mode = move next
+        }
+        Msg.CloseInspector => {
+            s.overlay = Overlay.None
+            match s.mode {
+                Mode.Inspect { .. } => { s.mode = Mode.Browse }
+                _ => {}
+            }
+        }
+        Msg.Start { id } => {
+            s.overlay = Overlay.None
+            begin_pending_action(mut s, id, ActionVerb.Start, mut cmds)
+        }
+        Msg.Stop { id } => {
+            s.overlay = Overlay.None
+            begin_pending_action(mut s, id, ActionVerb.Stop, mut cmds)
+        }
+        Msg.Restart { id } => {
+            s.overlay = Overlay.None
+            begin_pending_action(mut s, id, ActionVerb.Restart, mut cmds)
+        }
         Msg.Remove { id } => {
-            s.confirm_remove = id
+            s.overlay = Overlay.None
+            match s.state {
+                UiState.Running { containers } => {
+                    if container_exists(containers, id) {
+                        let name: str = container_name(containers, id)
+                        replace_mode(mut s, Mode.ConfirmRemove { id: id.clone(), name })
+                    }
+                }
+                _ => {}
+            }
         }
         Msg.ConfirmRemove { id } => {
-            s.confirm_remove = ""
-            do_action(mut s, id, "rm")
+            s.overlay = Overlay.None
+            replace_mode(mut s, Mode.Browse)
+            begin_pending_action(mut s, id, ActionVerb.Remove, mut cmds)
         }
         Msg.CancelRemove => {
-            s.confirm_remove = ""
+            s.overlay = Overlay.None
+            replace_mode(mut s, Mode.Browse)
         }
-        Msg.ViewLogs { id } => {
-            let iid = id.clone()
-            let text = podman_logs(iid.clone())
-            s.view_mode = ViewMode.Logs { id: iid, text: text }
-        }
-        Msg.CloseView => {
-            s.view_mode = ViewMode.None
-        }
-        Msg.Inspect { id } => {
-            let iid = id.clone()
-            let text = podman_inspect(iid.clone())
-            s.view_mode = ViewMode.Inspect { id: iid, text: text }
-        }
-        Msg.ViewMetrics { id } => {
-            let iid = id.clone()
-            let text = podman_stats(iid.clone())
-            s.view_mode = ViewMode.Metrics { id: iid, text: text }
-        }
-        Msg.ViewImages => {
-            let text = podman_images()
-            s.view_mode = ViewMode.Images { text: text }
-        }
-        Msg.ViewPods => {
-            let text = podman_pods()
-            s.view_mode = ViewMode.Resources { text: text }
-        }
-        Msg.ViewVolumes => {
-            let text = podman_volumes()
-            s.view_mode = ViewMode.Resources { text: text }
-        }
-        Msg.ViewNetworks => {
-            let text = podman_networks()
-            s.view_mode = ViewMode.Resources { text: text }
+        Msg.ActionFinish { id, verb } => {
+            if active_pending_verb(s.pending, id) is .Some(pending_verb) {
+                if pending_verb == verb {
+                    finish_pending_action(mut s, id, verb)
+                }
+            }
         }
         Msg.FilterChange { change } => {
             let _ = s.filter.filter_field.apply_change(change)
@@ -331,38 +552,44 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             refresh(mut s)
         }
         Msg.ExecOpen { id, name } => {
-            if s.exec is .Some(old) {
-                send_command(s, TerminalCommand.Close { session: old.seq })
+            let allowed: bool = match s.state {
+                UiState.Running { containers } => match find_container(containers, id) {
+                    .Some(c) => c.State == "running"
+                    .None => false
+                }
+                _ => false
             }
-            s.exec_seq = s.exec_seq + 1u64
-            let session: ExecSession = new_exec_session(s.exec_seq, id.clone(), name.clone())
-            s.exec = Option.Some(move session)
-            send_command(s, TerminalCommand.Open {
-                session: s.exec_seq,
-                container_id: id,
-                container_name: name,
-                rows: EXEC_ROWS,
-                cols: EXEC_COLS,
-            })
-            if !s.exec_poll_active {
-                s.exec_poll_active = true
-                cmds.after(exec_poll_interval(), Msg.ExecPoll)
+            if allowed {
+                s.overlay = Overlay.None
+                s.exec_seq = s.exec_seq + 1u64
+                let session: ExecSession = new_exec_session(s.exec_seq, id, name)
+                replace_mode(mut s, Mode.Exec { session: move session })
+                send_command(s, TerminalCommand.Open {
+                    session: s.exec_seq,
+                    container_id: id,
+                    container_name: name,
+                    rows: EXEC_ROWS,
+                    cols: EXEC_COLS,
+                })
+                if !s.exec_poll_active {
+                    s.exec_poll_active = true
+                    cmds.after(exec_poll_interval(), Msg.ExecPoll)
+                }
+                cmds.focus(exec_input_key())
             }
-            cmds.focus(ui.key("root").child("terminal_panel").child("terminal_input"))
         }
         Msg.ExecClose => {
-            if s.exec is .Some(ex) {
-                send_command(s, TerminalCommand.Close { session: ex.seq })
+            if active_exec_seq(s) is .Some(seq) {
+                send_command(s, TerminalCommand.Close { session: seq })
             }
-            s.exec = Option.None
+            s.mode = Mode.Browse
         }
         Msg.ExecPoll => {
             s.exec_poll_active = false
             exec_poll(mut s)
-            let live: bool = if s.exec is .Some(ex) {
-                ex.phase is ExecPhase.Starting || ex.phase is ExecPhase.Active
-            } else {
-                false
+            let live: bool = match s.mode {
+                Mode.Exec { session } => session.phase is ExecPhase.Starting || session.phase is ExecPhase.Active
+                _ => false
             }
             if live {
                 s.exec_poll_active = true
@@ -373,20 +600,17 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             paste_to_exec(mut s)
         }
         Msg.ExecToggleMirror => {
-            let placeholder: Option<ExecSession> = Option.None
-            let taken: Option<ExecSession> = std.mem.replace(mut s.exec, move placeholder)
-            let next_opt: Option<ExecSession> = match move taken {
+            let taken: Option<ExecSession> = take_exec(mut s)
+            match move taken {
                 .Some(ex) => {
                     ex.show_mirror = !ex.show_mirror
-                    Option.Some(move ex)
+                    put_exec(mut s, move ex)
                 }
-                .None => Option.None
+                .None => {}
             }
-            s.exec = move next_opt
         }
         Msg.TerminalInput { input } => {
             handle_terminal_input(mut s, move input)
         }
     }
 }
-

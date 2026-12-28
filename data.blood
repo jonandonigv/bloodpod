@@ -79,13 +79,51 @@ fn matches_filter(c: Container, fs: FilterSort) -> bool {
     let ft = fs.filter_field.value.clone()
     if ft.is_empty() { return true }
     let name = std.text.join(c.Names, ", ")
-    if name.contains(ft.clone()) { return true }
-    if c.Image.contains(ft.clone()) { return true }
+    if name.contains(ft) { return true }
+    if c.Image.contains(ft) { return true }
     false
 }
 
 fn filter_changed(move change: ui.FieldChange) -> Msg {
     Msg.FilterChange { change: change }
+}
+
+fn palette_changed(move change: ui.FieldChange) -> Msg {
+    Msg.PaletteChange { change: change }
+}
+
+fn state_filter_index(f: StateFilter) -> u64 {
+    match f {
+        StateFilter.All => 0u64
+        StateFilter.Running => 1u64
+        StateFilter.Exited => 2u64
+        StateFilter.Created => 3u64
+    }
+}
+
+fn state_filter_from_index(ix: u64) -> StateFilter {
+    match ix {
+        1u64 => StateFilter.Running
+        2u64 => StateFilter.Exited
+        3u64 => StateFilter.Created
+        _ => StateFilter.All
+    }
+}
+
+fn sort_key_index(key: SortKey) -> u64 {
+    match key {
+        SortKey.Name => 0u64
+        SortKey.State => 1u64
+        SortKey.Image => 2u64
+    }
+}
+
+fn sort_key_from_index(ix: u64) -> SortKey {
+    match ix {
+        1u64 => SortKey.State
+        2u64 => SortKey.Image
+        _ => SortKey.Name
+    }
 }
 
 fn podman_start(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
@@ -284,3 +322,213 @@ fn load_config() -> Option<FilterSort> needs { std.sys.Host } {
     .Some(config_to_fs(cfg))
 }
 
+
+fn visible_containers(containers: Vec<Container>, fs: FilterSort) -> Vec<Container> {
+    let visible: Vec<Container> = Vec.new()
+    for c in containers {
+        if matches_filter(c, fs) {
+            visible.push(c.clone())
+        }
+    }
+    if fs.sort_key == SortKey.Name {
+        if fs.sort_dir == SortDir.Asc {
+            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(std.text.join(a.Names, ", "), std.text.join(b.Names, ", ")) })
+        } else {
+            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(std.text.join(b.Names, ", "), std.text.join(a.Names, ", ")) })
+        }
+    } else if fs.sort_key == SortKey.State {
+        if fs.sort_dir == SortDir.Asc {
+            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(a.State, b.State) })
+        } else {
+            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(b.State, a.State) })
+        }
+    } else {
+        if fs.sort_dir == SortDir.Asc {
+            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(a.Image, b.Image) })
+        } else {
+            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(b.Image, a.Image) })
+        }
+    }
+    visible
+}
+
+fn find_container(containers: Vec<Container>, id: str) -> Option<Container> {
+    for c in containers {
+        if c.Id == id {
+            return .Some(c.clone())
+        }
+    }
+    .None
+}
+
+fn container_exists(containers: Vec<Container>, id: str) -> bool {
+    for c in containers {
+        if c.Id == id { return true }
+    }
+    false
+}
+
+fn container_name(containers: Vec<Container>, id: str) -> str {
+    for c in containers {
+        if c.Id == id {
+            let name = std.text.join(c.Names, ", ")
+            if name.is_empty() { return c.Id.clone() }
+            return name
+        }
+    }
+    id.clone()
+}
+
+fn load_section_text(section: Section) -> str needs { std.sys.Process, std.sys.Host } {
+    match section {
+        Section.Containers => ""
+        Section.Images => podman_images()
+        Section.Pods => podman_pods()
+        Section.Volumes => podman_volumes()
+        Section.Networks => podman_networks()
+    }
+}
+
+fn refresh_starts_loading(current: UiState) -> bool {
+    current is UiState.Idle
+}
+
+fn mode_after_refresh(move mode: Mode, containers: Vec<Container>) -> Mode {
+    match move mode {
+        Mode.Inspect { id, name, tab, text } => {
+            if container_exists(containers, id) {
+                Mode.Inspect { id, name, tab, text }
+            } else {
+                Mode.Browse
+            }
+        }
+        Mode.ConfirmRemove { id, name } => {
+            if container_exists(containers, id) {
+                Mode.ConfirmRemove { id, name }
+            } else {
+                Mode.Browse
+            }
+        }
+        other => other
+    }
+}
+
+fn overlay_after_refresh(move overlay: Overlay, containers: Vec<Container>) -> Overlay {
+    match move overlay {
+        Overlay.RowMenu { id } => {
+            if container_exists(containers, id) {
+                Overlay.RowMenu { id }
+            } else {
+                Overlay.None
+            }
+        }
+        other => other
+    }
+}
+
+fn contains_ignore_ascii_case(haystack: str, needle: str) -> bool {
+    let nl: u64 = needle.len()
+    if nl == 0u64 { return true }
+    let hl: u64 = haystack.len()
+    if nl > hl { return false }
+    let last: u64 = hl - nl
+    let i: u64 = 0u64
+    while i <= last {
+        let ok: bool = true
+        let j: u64 = 0u64
+        while j < nl {
+            if std.text.ascii_lower(haystack.byte(i + j)) != std.text.ascii_lower(needle.byte(j)) {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn palette_match(label: str, query: str) -> bool {
+    let q: str = query.trim()
+    if q.is_empty() { return true }
+    contains_ignore_ascii_case(label, q)
+}
+
+fn palette_filter_indices(commands: Vec<PaletteCommand>, query: str) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    for i in 0..commands.len() {
+        if palette_match(commands[i].label, query) {
+            out.push(i)
+        }
+    }
+    out
+}
+
+fn palette_move_selected(selected: u64, count: u64, delta: i64) -> u64 {
+    if count == 0u64 { return 0u64 }
+    let base: u64 = selected % count
+    if delta >= 0i64 {
+        return (base + delta.to_u64()) % count
+    }
+    let dec: u64 = (0i64 - delta).to_u64() % count
+    if dec == 0u64 { base }
+    else if base >= dec { base - dec }
+    else { count - (dec - base) }
+}
+
+fn palette_command_msg(cmd: PaletteCommand) -> Msg {
+    match cmd.action {
+        PaletteAction.Refresh => Msg.Refresh
+        PaletteAction.Section { section } => Msg.SelectSection { section }
+        PaletteAction.ToggleTheme => Msg.ToggleTheme
+        PaletteAction.ToggleMotion => Msg.ToggleMotion
+        PaletteAction.Inspector { tab } => Msg.OpenInspector { id: cmd.id.clone(), tab }
+        PaletteAction.Exec => Msg.ExecOpen { id: cmd.id.clone(), name: if cmd.name.is_empty() { cmd.id.clone() } else { cmd.name.clone() } }
+        PaletteAction.Verb { verb } => match verb {
+            ActionVerb.Start => Msg.Start { id: cmd.id.clone() }
+            ActionVerb.Stop => Msg.Stop { id: cmd.id.clone() }
+            ActionVerb.Restart => Msg.Restart { id: cmd.id.clone() }
+            ActionVerb.Remove => Msg.Remove { id: cmd.id.clone() }
+        }
+    }
+}
+
+fn palette_commands(s: AppState) -> Vec<PaletteCommand> {
+    let out: Vec<PaletteCommand> = Vec.new()
+    out.push(PaletteCommand { kind: PaletteKind.Action, label: "Refresh", id: "", name: "", action: PaletteAction.Refresh })
+    out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Containers", id: "", name: "", action: PaletteAction.Section { section: Section.Containers } })
+    out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Images", id: "", name: "", action: PaletteAction.Section { section: Section.Images } })
+    out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Pods", id: "", name: "", action: PaletteAction.Section { section: Section.Pods } })
+    out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Volumes", id: "", name: "", action: PaletteAction.Section { section: Section.Volumes } })
+    out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Networks", id: "", name: "", action: PaletteAction.Section { section: Section.Networks } })
+    out.push(PaletteCommand { kind: PaletteKind.Preference, label: "Toggle theme", id: "", name: "", action: PaletteAction.ToggleTheme })
+    out.push(PaletteCommand { kind: PaletteKind.Preference, label: "Toggle reduced motion", id: "", name: "", action: PaletteAction.ToggleMotion })
+    match s.state {
+        UiState.Running { containers } => {
+            for c in containers {
+                let name: str = container_name(containers, c.Id)
+                let id: str = c.Id.clone()
+                out.push(PaletteCommand { kind: PaletteKind.Container, label: "Details ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Details } })
+                out.push(PaletteCommand { kind: PaletteKind.Container, label: "Logs ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Logs } })
+                out.push(PaletteCommand { kind: PaletteKind.Container, label: "Inspect ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Inspect } })
+                out.push(PaletteCommand { kind: PaletteKind.Container, label: "Metrics ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Metrics } })
+                if c.State == "running" {
+                    out.push(PaletteCommand { kind: PaletteKind.Container, label: "Exec ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Exec })
+                }
+                if action_valid_for_state(ActionVerb.Start, c.State) {
+                    out.push(PaletteCommand { kind: PaletteKind.Container, label: "Start ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Start } })
+                }
+                if action_valid_for_state(ActionVerb.Stop, c.State) {
+                    out.push(PaletteCommand { kind: PaletteKind.Container, label: "Stop ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Stop } })
+                }
+                if action_valid_for_state(ActionVerb.Restart, c.State) {
+                    out.push(PaletteCommand { kind: PaletteKind.Container, label: "Restart ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Restart } })
+                }
+                out.push(PaletteCommand { kind: PaletteKind.Container, label: "Remove ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Remove } })
+            }
+        }
+        _ => {}
+    }
+    out
+}

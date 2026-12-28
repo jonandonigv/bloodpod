@@ -6,14 +6,17 @@ A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 
 ## Features
 
-- Podman liveness + container list (name, image, state, status, ports).
-- Container lifecycle: start, stop, restart, remove (with confirmation).
-- Container details, inspect, and logs panels.
-- Filter (text + state facet) and sort (name/state/image, asc/desc).
-- Empty-state CTAs: "Start Podman machine" and "Run sample container".
-- Auto-refresh every 5s.
+- Podman liveness + container list (name, state, image, ports, status).
+- Hierarchy-first desktop UI: sidebar sections for Containers, Images, Pods, Volumes, and Networks; Containers toolbar with Refresh, auto-refresh indicator, filter, state facet, sort key, sort direction, and Clear.
+- Progressive-disclosure container rows: compact name/badge/image/ports summary, one contextual Start or Stop action, and an overflow menu for Details, Logs, Inspect, Metrics, Exec (running), Restart, and destructive Remove.
+- Tabbed inspector for Details, Logs, Inspect, and Metrics, plus the embedded Exec terminal view. One `Mode` state owns Browse, Inspect, Exec, and ConfirmRemove so panels never overlap.
+- Container lifecycle: optimistic Start, Stop, Restart, and confirmed Remove with pending feedback and action results.
+- Empty, loading, error, and no-match states each offer one primary action.
+- Cmd-K / Ctrl-K command palette covering every container action, Refresh, sidebar sections, theme toggle, and reduced-motion toggle.
+- Dark and light themes from semantic `tokens.blood` design tokens (three type sizes, radii, 4/8/12/16/24 spacing), ~150 ms transitions, reduced-motion snapping, and WCAG AA text contrast.
+- Filter (text + state facet) and sort (name/state/image, asc/desc) persisted to `~/.bloodpod.conf`.
+- Auto-refresh every 5s without blanking the list on periodic refresh.
 - macOS menu bar status item: online/offline dot, running container count, Show and Quit actions.
-- Persisted filter/sort/config (`~/.bloodpod.conf`).
 
 ## Requirements
 
@@ -39,25 +42,28 @@ blood build
 blood test
 ```
 
-CI runs `blood check`, `blood lint`, `blood test`, and `blood build` on `ubuntu-24.04` via `.github/workflows/ci.yml`.
+Run the full local gate with `scripts/verify.sh` (it runs `blood check`, `blood lint`, `blood test`, and `blood build` and prints a short summary). CI runs the same checks on `ubuntu-24.04` via `.github/workflows/ci.yml`.
 
 ## Project layout
 
-- `model.blood` — data models, enums, `Msg`, `AppState`, `THEME`.
-- `data.blood` — Podman CLI wrappers and helpers.
-- `view.blood` — `draw`.
-- `update.blood` — `do_action`, `refresh`, `on`.
-- `main.blood` — `main`.
+- `tokens.blood` — `ThemeMode`, semantic `DesignTokens` for dark/light themes, spacing/type/radius scales, and motion helpers.
+- `model.blood` — container/domain models, `Section`, `InspectorTab`, `ActionVerb`, `PendingAction`, `Mode`, `Overlay`, `PaletteCommand`, `Msg`, `AppState`.
+- `data.blood` — Podman CLI wrappers, filtering/sorting, section loading, palette command builder, refresh validation helpers.
+- `view.blood` — `draw`, sidebar, toolbar, rows, inspector, exec panel, dialogs, row menu, and palette.
+- `update.blood` — `on`, optimistic actions, refresh, section/inspector/palette/theme handlers, and exec helpers.
+- `main.blood` — `main` and window loop updating window theme/motion spec each turn.
 - `app_tests.blood` — pure-function tests.
+- `view_tests.blood` — headless visual regression tests (layout, contrast, palette, empty states, invariance).
+- `scripts/verify.sh` — local check/lint/test/build summary script.
 - `docs/research/features.md` — feature roadmap and status.
 
 ## Status
 
-0.2.4 is a release-engineering patch: GitHub Actions CI with required status checks, lint cleanups, and release docs, with no user-facing feature changes. See `CHANGELOG.md` and `docs/release-0.2.4.md`.
+0.2.4 is the latest release. The hierarchy-first UI/UX overhaul is on `feature/ui-ux-overhaul` and listed under Unreleased in `CHANGELOG.md`.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for branching, build/test commands, PR expectations, and issue reporting.
+See `CONTRIBUTING.md` for branching, build/test commands, PR expectations, and issue reporting.
 
 ## License
 
