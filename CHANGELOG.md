@@ -9,12 +9,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Hierarchy-first desktop UI overhaul: semantic design tokens (`tokens.blood`) for dark and light themes, three type sizes, radii, 4/8/12/16/24 spacing, ~150 ms motion, reduced-motion snapping, and WCAG AA text contrast.
 - Sidebar navigation for Containers, Images, Pods, Volumes, and Networks with selected/hover/pressed/focus states; sidebar footer theme and reduced-motion toggles plus a Commands (Cmd-K) trigger.
 - Containers toolbar grouping Refresh, the auto-refresh indicator, filter, state facet, sort key, sort direction, and Clear.
-- Progressive-disclosure container rows: compact summary, one contextual Start/Stop action, and an overflow row menu with Details, Logs, Inspect, Metrics, Exec, Restart, and Danger Remove.
+- Progressive-disclosure container rows: compact summary, one contextual Start/Stop action, a visible Exec action for running containers, and an overflow row menu with Details, Logs, Inspect, Metrics, Exec, Restart, and Danger Remove.
 - Tabbed inspector for Details, Logs, Inspect, and Metrics; Exec remains a terminal view owned by `Mode`.
 - Cmd-K / Ctrl-K command palette covering every container action, Refresh, every sidebar section, theme toggle, and reduced-motion toggle, with case-insensitive filtering and arrow/enter/escape navigation.
 - Optimistic Start/Stop/Restart/Remove with pending row feedback and confirmation dialog for Remove.
 - Headless visual regression suite in `view_tests.blood` covering layout, contrast, overlays, empty states, palette routing, optimistic/refresh helpers, and token invariants.
+- Committed headless visual baseline for browse, row menu, Exec, and palette scenes in `docs/visual-baseline/`, compared exactly by tests and refreshable via `scripts/update-visual-baseline.sh`.
+- End-to-end headless Exec regression test covering running row context, More -> Exec, terminal input routing, and the restored visible Exec action.
 - `scripts/verify.sh` for a short local check/lint/test/build summary.
+
+### Fixed
+- Restored a visible Exec row action for running containers after the overhaul moved the embedded terminal behind the overflow menu. The overflow menu and Cmd-K palette remain available.
 
 ### Changed
 - Replaced independent selection, view-mode, confirmation, and exec state fields with the single `Mode`, `Overlay`, and `pending` fields in `AppState`.
