@@ -11,7 +11,7 @@ A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 - Progressive-disclosure container rows: compact name/badge/image/ports summary, one contextual Start or Stop action, a visible Exec action for running containers, and an overflow menu for Details, Logs, Inspect, Metrics, Exec (running), Restart, and destructive Remove.
 - Tabbed inspector for Details, Logs, Inspect, and Metrics, plus the embedded Exec terminal view. One `Mode` state owns Browse, Inspect, Exec, and ConfirmRemove so panels never overlap.
 - Container lifecycle: optimistic Start, Stop, Restart, and confirmed Remove with pending feedback and action results.
-- Empty, loading, error, and no-match states each offer one primary action.
+- Empty, loading, error, and no-match states each offer one primary action; empty-state Start Podman machine and Run sample container run as cancellable background operations with busy and retry states.
 - Cmd-K / Ctrl-K command palette covering every container action, Refresh, sidebar sections, theme toggle, and reduced-motion toggle.
 - Dark and light themes from semantic `tokens.blood` design tokens (three type sizes, radii, 4/8/12/16/24 spacing), ~150 ms transitions, reduced-motion snapping, and WCAG AA text contrast.
 - Native window chrome clearance: the shell and overlays stay below the macOS titlebar/traffic lights and clear the notch in fullscreen; the reserved chrome strip remains draggable and native controls keep receiving clicks.
@@ -63,7 +63,7 @@ Run the full local gate with `scripts/verify.sh` (it runs `blood check`, `blood 
 
 ## Status
 
-0.2.4 is the latest release. The hierarchy-first UI/UX overhaul is on `feature/ui-ux-overhaul` and listed under Unreleased in `CHANGELOG.md`.
+0.2.5 is the latest release. It ships the hierarchy-first UI/UX overhaul, the restored visible Exec action, native window chrome clearance, Podman machine start, and the labeled sample container action. See `CHANGELOG.md` and `docs/release-0.2.5.md`.
 
 ## Contributing
 

@@ -3,7 +3,7 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.2.5] - 2026-12-29
 
 ### Added
 - Hierarchy-first desktop UI overhaul: semantic design tokens (`tokens.blood`) for dark and light themes, three type sizes, radii, 4/8/12/16/24 spacing, ~150 ms motion, reduced-motion snapping, and WCAG AA text contrast.
@@ -29,6 +29,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Replaced independent selection, view-mode, confirmation, and exec state fields with the single `Mode`, `Overlay`, and `pending` fields in `AppState`.
 - Refresh now preserves filter, section, overlay, inspector tab, and exec session, using a `refreshing` flag instead of blanking the list on periodic refreshes.
 - Window theme and motion preference update live from `AppState` each UI loop.
+- Package version bumped to 0.2.5; README status, `docs/research/features.md`, and `docs/release-0.2.5.md` updated.
 
 ## [0.2.4] - 2026-12-28
 
