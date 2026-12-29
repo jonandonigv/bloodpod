@@ -395,6 +395,17 @@ fn draw_container_row(
         anim,
         action_msg,
     )
+    if exec_available(c.State) {
+        draw_button(
+            mut v,
+            "exec_${id}",
+            "Exec",
+            ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true, disabled: any_pending },
+            t,
+            anim,
+            Msg.ExecOpen { id: id.clone(), name: display_name.clone() },
+        )
+    }
     draw_button(
         mut v,
         "overflow_${id}",
@@ -687,7 +698,7 @@ fn draw_row_menu(s: AppState, id: str, t: DesignTokens, anim: ui.Transition, mut
         draw_button(mut v, "menu_logs", "Logs", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Logs })
         draw_button(mut v, "menu_inspect", "Inspect", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Inspect })
         draw_button(mut v, "menu_metrics", "Metrics", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Metrics })
-        if c.State == "running" {
+        if exec_available(c.State) {
             draw_button(mut v, "menu_exec", "Exec", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.ExecOpen { id: id.clone(), name: name.clone() })
         }
         if action_valid_for_state(ActionVerb.Restart, c.State) {

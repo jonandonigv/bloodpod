@@ -1,0 +1,67 @@
+Stack	0,0,76000,52000	bg=#111113ff	fg=-	border=-	
+Row	0,0,76000,52000	bg=-	fg=-	border=-	
+Col	0,0,15200,52000	bg=#0d0d0fff	fg=-	border=-	
+Col	800,800,13600,18800	bg=-	fg=-	border=-	
+Row	800,800,13600,2400	bg=-	fg=-	border=-	
+Text	800,1015,6892,1969	bg=-	fg=#f4f4f5ff	border=-	bloodpod
+Row	8492,1123,5146,1754	bg=#173121ff	fg=-	border=-	
+Text	8992,1323,4146,1354	bg=-	fg=#86d99aff	border=-	running
+Col	800,4000,13600,15600	bg=-	fg=-	border=-	
+Button	800,4000,13600,2800	bg=#1e2a44ff	fg=#f4f4f5ff	border=-	Containers
+Button	800,7200,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Images
+Button	800,10400,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Pods
+Button	800,13600,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Volumes
+Button	800,16800,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Networks
+Spacer	800,20400,13600,21500	bg=-	fg=-	border=-	
+Col	800,42700,13600,8500	bg=-	fg=-	border=-	
+Col	800,42700,13600,100	bg=#34343cff	fg=-	border=-	
+Button	800,43200,13600,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	Theme: Dark
+Button	800,46000,13600,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	Motion: Full
+Button	800,48800,13600,2400	bg=#18181cff	fg=#f4f4f5ff	border=#34343cff	Commands (Cmd-K)
+Col	15200,0,60800,52000	bg=#111113ff	fg=-	border=-	
+Col	16000,800,59200,50400	bg=#18181cff	fg=-	border=#34343cff	
+Row	17200,2000,56800,2400	bg=-	fg=-	border=-	
+Row	17200,2215,28000,1969	bg=-	fg=-	border=-	
+Text	17200,2215,9477,1969	bg=-	fg=#f4f4f5ff	border=-	Exec: ctr-0
+Row	27477,2323,4554,1754	bg=#173121ff	fg=-	border=-	
+Text	27977,2523,3554,1354	bg=-	fg=#86d99aff	border=-	active
+Row	46000,2000,28000,2400	bg=-	fg=-	border=-	
+Button	46000,2000,4562,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	Paste
+Button	50962,2000,8115,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	Hide mirror
+Button	59477,2000,9300,2400	bg=#18181cff	fg=#f4f4f5ff	border=#34343cff	Close session
+Row	17200,5200,56800,1754	bg=-	fg=-	border=-	
+Row	17200,5200,21731,1754	bg=#382b14ff	fg=-	border=-	
+Text	17700,5400,20731,1354	bg=-	fg=#f0c36aff	border=-	rootless Podman · root in container
+Text	39731,5400,16585,1354	bg=-	fg=#b4b4beff	border=-	Shell: /bin/sh · shell ready
+Text	17200,7754,41462,1354	bg=-	fg=#b4b4beff	border=-	Closing this panel ends the exec session; the container keeps running.
+Col	17200,9908,56800,100	bg=#71717a38	fg=-	border=-	
+Col	17200,10808,56800,23200	bg=-	fg=-	border=-	
+Stack	17200,10808,56800,23200	bg=#0f1116ff	fg=-	border=-	
+Col	17200,10808,56800,23200	bg=-	fg=-	border=-	
+Col	18200,11608,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,11608,65520,1800	bg=-	fg=-	border=-	
+Col	18200,13408,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,13408,65520,1800	bg=-	fg=-	border=-	
+Col	18200,15208,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,15208,65520,1800	bg=-	fg=-	border=-	
+Col	18200,17008,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,17008,65520,1800	bg=-	fg=-	border=-	
+Col	18200,18808,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,18808,65520,1800	bg=-	fg=-	border=-	
+Col	18200,20608,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,20608,65520,1800	bg=-	fg=-	border=-	
+Col	18200,22408,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,22408,65520,1800	bg=-	fg=-	border=-	
+Col	18200,24208,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,24208,65520,1800	bg=-	fg=-	border=-	
+Col	18200,26008,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,26008,65520,1800	bg=-	fg=-	border=-	
+Col	18200,27808,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,27808,65520,1800	bg=-	fg=-	border=-	
+Col	18200,29608,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,29608,65520,1800	bg=-	fg=-	border=-	
+Col	18200,31408,65520,1800	bg=-	fg=-	border=-	
+Stack	18200,31408,65520,1800	bg=-	fg=-	border=-	
+Col	17200,34808,56800,100	bg=#71717a38	fg=-	border=-	
+Scroll	17200,35708,56800,4800	bg=-	fg=-	border=-	
+Text	17200,35708,5331,16246	bg=-	fg=#f4f4f5ff	border=-	$ echo hi\nhi\n\n\n\n\n\n\n\n\n\n
