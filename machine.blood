@@ -1,0 +1,289 @@
+namespace app
+
+const OS_TAG_MACOS: u8 = 1u8
+
+@derive(Eq) pub enum MachineDecision {
+    NoMachine
+    AlreadyRunning { name: str }
+    AlreadyStarting { name: str }
+    Start { name: str }
+}
+
+fn missing_binary_message() -> str {
+    "Podman is not installed or not on PATH. Install Podman, or add it to PATH, then try again."
+}
+
+fn no_machine_message() -> str {
+    "No Podman machine exists. Open a terminal and run podman machine init, then try again."
+}
+
+fn already_starting_message(name: str) -> str {
+    "Podman machine \"${name}\" is already starting. Wait for it to finish."
+}
+
+fn process_error_message(err: std.sys.IoError) -> str {
+    match err.kind {
+        std.sys.IoKind.NotFound => missing_binary_message()
+        _ => "Could not run Podman: ${std.text.show(err)}"
+    }
+}
+
+pub fn machine_platform_message(os_tag: u8) -> Option<str> {
+    if os_tag == OS_TAG_MACOS {
+        Option.None
+    } else {
+        Option.Some("Podman machines are only available on macOS. On this host, start Podman directly or check that it is installed and running.")
+    }
+}
+
+fn parse_machines(raw: str) -> Vec<PodmanMachine> fails { std.json.Bad } {
+    let parsed = std.json.decode<Vec<PodmanMachine>>(raw)?
+    parsed
+}
+
+fn decide_machine(machines: [PodmanMachine]) -> MachineDecision {
+    if machines.is_empty() {
+        return MachineDecision.NoMachine
+    }
+    let chosen: u64 = 0u64
+    for i in 0..machines.len() {
+        if machines[i].Default {
+            chosen = i
+            break
+        }
+    }
+    let name: str = machines[chosen].Name.clone()
+    if machines[chosen].Running {
+        return MachineDecision.AlreadyRunning { name }
+    }
+    if machines[chosen].Starting {
+        return MachineDecision.AlreadyStarting { name }
+    }
+    MachineDecision.Start { name }
+}
+
+fn exit_ok(status: std.sys.Exit) -> bool {
+    status is std.sys.Exit.Code { code: 0 }
+}
+
+fn machine_failure_detail(out: std.sys.Output) -> str {
+    let err: str = out.stderr.trim()
+    if !err.is_empty() {
+        return err.clone()
+    }
+    let lines: Vec<str> = out.stdout.lines()
+    let i: u64 = lines.len()
+    while i > 0u64 {
+        i -= 1u64
+        let line: str = lines[i].trim()
+        if !line.is_empty() {
+            return line.clone()
+        }
+    }
+    match out.status {
+        .Code { code } => "exited with status ${code}"
+        .Signal { number } => "terminated by signal ${number}"
+        .Unknown => "exited with an unknown status"
+    }
+}
+
+fn machine_command(prefix: [str], args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(prefix[0])
+    for i in 1..prefix.len() {
+        std.sys.arg(mut cmd, prefix[i])
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd
+}
+
+fn run_status_capture(
+    prefix: [str],
+    args: Vec<str>,
+) -> std.Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
+    let cmd = machine_command(prefix, args)
+    let res: std.Result<std.sys.Output, std.sys.IoError> = try {
+        std.Result.Ok(std.sys.Process.run_status(cmd)?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    move res
+}
+
+fn info_ready_with(prefix: [str]) -> std.Result<(), str> needs { std.sys.Process } {
+    let args: Vec<str> = Vec.new()
+    args.push("info")
+    let res = run_status_capture(prefix, args)
+    match move res {
+        .Ok(out) => {
+            if exit_ok(out.status) {
+                std.Result.Ok(())
+            } else {
+                std.Result.Err(machine_failure_detail(out))
+            }
+        }
+        .Err(err) => std.Result.Err(process_error_message(err))
+    }
+}
+
+fn start_via_spawn(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+    name: str,
+) -> Option<MachineEvent> needs { std.sys.Process } {
+    let args: Vec<str> = Vec.new()
+    args.push("machine")
+    args.push("start")
+    args.push(name.clone())
+    let cmd = machine_command(prefix, args)
+    let child_res: std.Result<std.sys.IoChild, std.sys.IoError> = try {
+        std.Result.Ok(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    let child: std.sys.IoChild = match move child_res {
+        .Ok(c) => c,
+        .Err(err) => return Option.Some(MachineEvent.Failed { message: process_error_message(err) }),
+    }
+    let finished: bool = false
+    while !finished {
+        if cancel.is_cancelled() {
+            child.abort()
+            return Option.None
+        }
+        let waited: std.Result<Option<std.sys.Exit>, std.sys.IoError> = try {
+            std.Result.Ok(child.wait_within(10_000_000u64)?)
+        } catch {
+            std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+        }
+        match move waited {
+            .Ok(opt) => {
+                match opt {
+                    .Some(_) => { finished = true }
+                    .None => {}
+                }
+            }
+            .Err(err) => {
+                let detail: str = std.text.show(err)
+                child.abort()
+                return Option.Some(MachineEvent.Failed { message: "Podman machine start failed while waiting for it to exit: ${detail}" })
+            }
+        }
+    }
+    let close_res: std.Result<std.sys.Output, std.sys.IoError> = try {
+        std.Result.Ok(child.close()?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    let out: std.sys.Output = match move close_res {
+        .Ok(o) => o,
+        .Err(err) => return Option.Some(MachineEvent.Failed { message: "Podman machine start failed: output could not be read: ${std.text.show(err)}" }),
+    }
+    if !exit_ok(out.status) {
+        let detail = machine_failure_detail(out)
+        return Option.Some(MachineEvent.Failed { message: detail })
+    }
+    match info_ready_with(prefix) {
+        .Ok(_) => Option.Some(MachineEvent.Started)
+        .Err(detail) => Option.Some(MachineEvent.Failed { message: "Podman machine started but Podman is still unreachable: ${detail}" })
+    }
+}
+
+pub fn run_machine_start_with(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+) -> Option<MachineEvent> needs { std.sys.Process } {
+    let list_args: Vec<str> = Vec.new()
+    list_args.push("machine")
+    list_args.push("list")
+    list_args.push("--format")
+    list_args.push("json")
+    let list_res = run_status_capture(prefix, list_args)
+    let list_out: std.sys.Output = match move list_res {
+        .Ok(out) => out,
+        .Err(err) => return Option.Some(MachineEvent.Failed { message: process_error_message(err) }),
+    }
+    if !exit_ok(list_out.status) {
+        let detail = machine_failure_detail(list_out)
+        return Option.Some(MachineEvent.Failed { message: detail })
+    }
+    let machines: Vec<PodmanMachine> = try {
+        parse_machines(list_out.stdout)?
+    } catch {
+        std.json.Bad { .. } => {
+            return Option.Some(MachineEvent.Failed { message: "Could not read the Podman machine list." })
+        }
+    }
+    let decision: MachineDecision = decide_machine(machines.view_of())
+    match move decision {
+        MachineDecision.NoMachine => Option.Some(MachineEvent.Failed { message: no_machine_message() }),
+        MachineDecision.AlreadyStarting { name } => Option.Some(MachineEvent.Failed { message: already_starting_message(name) }),
+        MachineDecision.AlreadyRunning { name: _ } => {
+            match info_ready_with(prefix) {
+                .Ok(_) => Option.Some(MachineEvent.Started),
+                .Err(detail) => Option.Some(MachineEvent.Failed { message: "Podman machine is running but Podman is still unreachable: ${detail}" }),
+            }
+        }
+        MachineDecision.Start { name } => start_via_spawn(prefix, cancel, name),
+    }
+}
+
+fn machine_worker_core(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<MachineCommand>,
+    events: std.sync.Sink<MachineEvent>,
+    prefix: [str],
+    check_platform: bool,
+) needs { std.sys.Clock, std.sys.Process } {
+    loop {
+        if cancel.is_cancelled() {
+            break
+        }
+        let recv_res: std.Result<MachineCommand, std.sync.TryRecvError> = commands.try_recv()
+        match move recv_res {
+            .Ok(cmd) => {
+                match cmd {
+                    MachineCommand.Start => {
+                        let platform_msg: Option<str> = if check_platform {
+                            machine_platform_message(std.os.target_os())
+                        } else {
+                            Option.None
+                        }
+                        let event_opt: Option<MachineEvent> = match platform_msg {
+                            .Some(msg) => Option.Some(MachineEvent.Failed { message: msg }),
+                            .None => run_machine_start_with(prefix, cancel),
+                        }
+                        match move event_opt {
+                            .Some(event) => {
+                                if !cancel.is_cancelled() {
+                                    let _ = events.try_send(event)
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+            }
+            .Err(.Closed) => break,
+            .Err(.Empty) => std.sys.Clock.sleep(std.time.millis(4i64)),
+        }
+    }
+}
+
+priv fn machine_worker_with(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<MachineCommand>,
+    events: std.sync.Sink<MachineEvent>,
+    prefix: [str],
+) needs { std.sys.Clock, std.sys.Process } {
+    machine_worker_core(cancel, commands, events, prefix, false)
+}
+
+pub fn machine_worker(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<MachineCommand>,
+    events: std.sync.Sink<MachineEvent>,
+) needs { std.sys.Clock, std.sys.Process } {
+    machine_worker_core(cancel, commands, events, ["podman"], true)
+}

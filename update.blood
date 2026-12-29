@@ -1,5 +1,7 @@
 namespace app
 
+const MACHINE_POLL_NS: i64 = 150_000_000i64
+
 fn exec_input_key() -> ui.Id {
     ui.key("root").child("frame").child("main").child("terminal_panel").child("terminal_input")
 }
@@ -77,6 +79,7 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
     let old_overlay: Overlay = std.mem.replace(mut s.overlay, move placeholder_overlay)
     s.overlay = overlay_after_refresh(move old_overlay, containers)
     s.state = UiState.Running { containers }
+    s.machine = MachinePhase.Idle
     sync_tray(s.tray)
     if !s.config_loaded {
         match load_config() {
@@ -329,13 +332,79 @@ fn run_palette_message(mut s: AppState, move inner: Msg, mut cmds: ui.Cmds<Msg>)
     on(mut s, move inner, mut cmds)
 }
 
+fn start_machine(mut s: AppState, mut cmds: ui.Cmds<Msg>) {
+    if s.machine is MachinePhase.Starting {
+        return
+    }
+    s.machine = MachinePhase.Starting
+    let sent: bool = false
+    if s.machine_commands is .Some(sink) {
+        match sink.try_send(MachineCommand.Start) {
+            .Ok(_) => { sent = true }
+            .Err(_) => {}
+        }
+    }
+    if !sent {
+        s.machine = MachinePhase.Failed { msg: "Podman machine control is unavailable. Restart bloodpod and try again." }
+        return
+    }
+    cmds.after(std.time.Duration { ns: MACHINE_POLL_NS }, Msg.MachinePoll)
+}
+
+fn machine_failed_state(mut s: AppState, msg: str) {
+    if s.machine is MachinePhase.Starting {
+        s.machine = MachinePhase.Failed { msg: msg.clone() }
+        if !(s.state is UiState.Running { .. }) {
+            s.state = UiState.Error { msg: "Podman isn't running" }
+        }
+    }
+}
+
+fn machine_poll(
+    mut s: AppState,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    if !(s.machine is MachinePhase.Starting) {
+        return
+    }
+    let closed: bool = false
+    if s.machine_events is .Some(ch) {
+        let recv_res: std.Result<MachineEvent, std.sync.TryRecvError> = ch.try_recv()
+        match move recv_res {
+            .Ok(ev) => {
+                match ev {
+                    MachineEvent.Started => {
+                        if s.machine is MachinePhase.Starting {
+                            s.machine = MachinePhase.Idle
+                            refresh(mut s)
+                        }
+                    }
+                    MachineEvent.Failed { message } => {
+                        machine_failed_state(mut s, message)
+                    }
+                }
+            }
+            .Err(.Empty) => {}
+            .Err(.Closed) => { closed = true }
+        }
+    } else {
+        closed = true
+    }
+    if closed && s.machine is MachinePhase.Starting {
+        machine_failed_state(mut s, "Podman machine worker stopped unexpectedly. Restart bloodpod and try again.")
+    }
+    if s.machine is MachinePhase.Starting {
+        cmds.after(std.time.Duration { ns: MACHINE_POLL_NS }, Msg.MachinePoll)
+    }
+}
+
 fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
     match move msg {
         Msg.Refresh => {
             refresh(mut s)
         }
         Msg.Tick => {
-            if !(s.state is UiState.Loading) {
+            if !(s.state is UiState.Loading) && !(s.machine is MachinePhase.Starting) {
                 refresh(mut s)
             }
         }
@@ -546,7 +615,10 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             save_config(s.filter)
         }
         Msg.StartMachine => {
-            refresh(mut s)
+            start_machine(mut s, mut cmds)
+        }
+        Msg.MachinePoll => {
+            machine_poll(mut s, mut cmds)
         }
         Msg.RunSample => {
             refresh(mut s)

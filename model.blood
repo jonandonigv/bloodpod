@@ -9,8 +9,15 @@ namespace app
 // Podman CLI JSON shapes (extra fields ignored by decoder)
 @derive(std.Json) pub struct PodmanPort { host_port: u32, container_port: u32, protocol: str }
 @derive(std.Json) pub struct PodmanContainer { Id: str, Names: Vec<str>, Image: str, State: str, Status: str, Ports: Option<Vec<PodmanPort>> }
+@derive(std.Json, Eq) pub struct PodmanMachine { Name: str, Default: bool, Running: bool, Starting: bool }
 
 @derive(Eq) pub enum UiState { Idle, Loading, Running { containers: Vec<Container> }, Error { msg: str } }
+
+@derive(Eq) pub enum MachinePhase { Idle, Starting, Failed { msg: str } }
+
+@derive(Copy) pub enum MachineCommand { Start }
+
+pub enum MachineEvent { Started, Failed { message: str } }
 
 @derive(Copy, Eq) pub enum TrayStatus { Idle, Offline, Online { running: u64, total: u64 } }
 
@@ -150,6 +157,9 @@ pub struct AppState {
     exec_poll_active: bool = false
     exec_commands: Option<std.sync.Sink<TerminalCommand>> = Option.None
     exec_events: Option<std.sync.Channel<TerminalEvent>> = Option.None
+    machine: MachinePhase = MachinePhase.Idle
+    machine_commands: Option<std.sync.Sink<MachineCommand>> = Option.None
+    machine_events: Option<std.sync.Channel<MachineEvent>> = Option.None
 }
 
 pub enum Msg {
@@ -177,6 +187,7 @@ pub enum Msg {
     CancelRemove
     ActionFinish { id: str, verb: ActionVerb }
     StartMachine
+    MachinePoll
     RunSample
     FilterChange { change: ui.FieldChange }
     SetStateFilter { f: StateFilter }

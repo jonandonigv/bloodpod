@@ -1113,3 +1113,375 @@ test "palette commands cover every container action and globals with case-insens
     assert palette_move_selected(5u64, 0u64, 1i64) == 0u64
     cleanup_state(move s)
 }
+
+fn vt_has_text(w: ui.Scene<Msg>, needle: str) -> bool {
+    for i in 0..w.slab.v.decl.len() {
+        if vt_decl_label(w.slab.v.decl, i).contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+test "machine starting empty state disables action and shows busy copy" {
+    let s = AppState {}
+    s.state = UiState.Error { msg: "Podman isn't running" }
+    s.machine = MachinePhase.Starting
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Starting Podman machine…")
+    assert vt_has_text(w, "Waiting for Podman to become available.")
+    assert vt_has_text(w, "Starting…")
+    assert vt_count_buttons(w, empty_id) == 0u64
+    assert vt_has_text(w, "starting")
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "machine failure empty state shows the real message and retry" {
+    let msg = "Error: unable to start \"podman-machine-default\": already running"
+    let s = AppState {}
+    s.state = UiState.Error { msg: "Podman isn't running" }
+    s.machine = MachinePhase.Failed { msg: msg.clone() }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Couldn't start Podman machine")
+    assert vt_has_text(w, msg)
+    assert vt_has_text(w, "Retry")
+    assert vt_count_buttons(w, empty_id) == 1u64
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let long_state = AppState {}
+    long_state.state = UiState.Error { msg: "Podman isn't running" }
+    long_state.machine = MachinePhase.Failed { msg: missing_binary_message() }
+    let wl = vt_render(move long_state, ui.tokens.Theme.Dark)
+    assert vt_has_text(wl, missing_binary_message())
+    assert vt_has_text(wl, "Retry")
+    assert vt_count_buttons(wl, empty_id) == 1u64
+    assert vt_low_contrast(wl, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "idle error empty state keeps start Podman machine copy" {
+    let s = AppState {}
+    s.state = UiState.Error { msg: "Podman isn't running" }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Podman isn't running")
+    assert vt_has_text(w, "The Podman machine is stopped, so there are no containers to show.")
+    assert vt_has_text(w, "Start Podman machine")
+    assert vt_count_buttons(w, empty_id) == 1u64
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+fn vt_machine_poll_once(app: vt_E2EApp) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        let cmds = ui.Cmds.new<Msg>()
+        let sink = move cmds
+        on(mut s, Msg.MachinePoll, mut sink)
+    })
+}
+
+fn vt_machine_poll_once_test_process(app: vt_E2EApp) needs { std.sys.Host, std.sys.Clock, TraySys } {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        provide { std.sys.Process.Test } {
+            let cmds = ui.Cmds.new<Msg>()
+            let sink = move cmds
+            on(mut s, Msg.MachinePoll, mut sink)
+        }
+    })
+}
+
+fn vt_machine_active(app: vt_E2EApp) -> bool {
+    std.sync.Mutex.with(app.app, |mut s: AppState| s.machine is MachinePhase.Starting)
+}
+
+test "e2e slow machine start shows busy state then reaches running" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-slow")?
+            let started = std.path.join(td.path(), "started")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  if [ -f '${started}' ]; then\n    printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":true,\"Starting\":false}]'\n  else\n    printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":false}]'\n  fi\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  sleep 0.2\n  : > '${started}'\n  exit 0\nfi\nif [ \"$$1\" = \"info\" ]; then\n  if [ -f '${started}' ]; then exit 0; fi\n  echo 'Cannot connect to Podman' >&2\n  exit 125\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                assert w.slab.shown.find(action_id) is .Some(_)
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                let sh1 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh1, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(w, "Starting Podman machine…")
+                assert vt_has_text(w, "Waiting for Podman to become available.")
+                assert vt_count_buttons(w, vt_main().child("containers_view").child("empty_state")) == 0u64
+                let attempts: u64 = 0u64
+                while attempts < 300u64 {
+                    if !vt_machine_active(app) {
+                        break
+                    }
+                    vt_machine_poll_once_test_process(app)
+                    std.sys.Clock.sleep(std.time.millis(10i64))
+                    attempts += 1u64
+                }
+                assert !vt_machine_active(app)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            assert s.state is UiState.Running { .. }
+            assert s.machine is MachinePhase.Idle
+            let final_w = vt_render(move s, ui.tokens.Theme.Dark)
+            assert vt_has_text(final_w, "No containers yet")
+            assert vt_has_text(final_w, "running")
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+fn vt_wait_machine_done(app: vt_E2EApp) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    let attempts: u64 = 0u64
+    while attempts < 300u64 {
+        if !vt_machine_active(app) {
+            break
+        }
+        vt_machine_poll_once(app)
+        std.sys.Clock.sleep(std.time.millis(10i64))
+        attempts += 1u64
+    }
+    assert !vt_machine_active(app)
+}
+
+fn vt_machine_failed_message(app: vt_E2EApp) -> str {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        match s.machine {
+            MachinePhase.Failed { msg } => msg.clone()
+            _ => ""
+        }
+    })
+}
+
+test "e2e machine start failure shows stderr verbatim and retry restarts" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-fail")?
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":false}]'\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  echo 'Error: unable to start \"podman-machine-default\": already running' >&2\n  exit 125\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let want = "Error: unable to start \"podman-machine-default\": already running"
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_machine_done(app)
+                assert vt_machine_failed_message(app) == want
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "Couldn't start Podman machine")
+                assert vt_has_text(wf, want)
+                assert vt_has_text(wf, "Retry")
+                let retry_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                wf.input_with(mut app, ui.Input.Activate { id: retry_id }, vt_e2e_draw, vt_e2e_on)
+                assert vt_machine_active(app)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+test "e2e machine start with no machine asks for podman machine init" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-none")?
+            let marker = std.path.join(td.path(), "start-called")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  printf '%s' '[]'\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  : > '${marker}'\n  exit 0\nfi\nif [ \"$$1\" = \"info\" ]; then\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_machine_done(app)
+                let msg = vt_machine_failed_message(app)
+                assert msg.contains("podman machine init")
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "podman machine init")
+                assert vt_has_text(wf, "Retry")
+                assert !(std.sys.Fs.exists(marker) ?? true)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+test "e2e machine start missing binary reports not installed or PATH" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-missing")?
+            let missing = std.path.join(td.path(), "missing-podman")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, [missing.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_machine_done(app)
+                let msg = vt_machine_failed_message(app)
+                assert msg.contains("not installed") || msg.contains("PATH")
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "not installed") || vt_has_text(wf, "PATH")
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+test "machine worker cancels an in-flight start promptly" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-cancel")?
+            let started = std.path.join(td.path(), "started")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":false}]'\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  : > '${started}'\n  sleep 5\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let cmds = ui.Cmds.new<Msg>()
+                let sink = move cmds
+                let _ = vt_e2e_on(mut app, Msg.StartMachine, move sink)
+                let attempts: u64 = 0u64
+                while attempts < 200u64 {
+                    if std.sys.Fs.exists(started) ?? false {
+                        break
+                    }
+                    std.sys.Clock.sleep(std.time.millis(10i64))
+                    attempts += 1u64
+                }
+                assert std.sys.Fs.exists(started) ?? false
+                let before: u64 = std.sys.Clock.now()
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+                let elapsed: u64 = std.sys.Clock.now() - before
+                assert elapsed < 3_000_000_000u64
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}

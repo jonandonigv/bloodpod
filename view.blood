@@ -170,7 +170,10 @@ fn draw_segments(
     })
 }
 
-fn app_state_tone(state: UiState) -> ui.kit.BadgeTone {
+fn app_state_tone(state: UiState, machine: MachinePhase) -> ui.kit.BadgeTone {
+    if machine is MachinePhase.Starting {
+        return ui.kit.BadgeTone.Warn
+    }
     match state {
         UiState.Running { .. } => ui.kit.BadgeTone.Ok
         UiState.Error { .. } => ui.kit.BadgeTone.Danger
@@ -179,7 +182,10 @@ fn app_state_tone(state: UiState) -> ui.kit.BadgeTone {
     }
 }
 
-fn app_state_label(state: UiState) -> str {
+fn app_state_label(state: UiState, machine: MachinePhase) -> str {
+    if machine is MachinePhase.Starting {
+        return "starting"
+    }
     match state {
         UiState.Running { .. } => "running"
         UiState.Error { .. } => "stopped"
@@ -222,7 +228,7 @@ fn draw_sidebar(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.Vie
             v.row("brand", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
                 let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
                 v.text("app_title", "bloodpod", title_st)
-                draw_badge(mut v, "app_status", app_state_label(s.state), app_state_tone(s.state), t, anim)
+                draw_badge(mut v, "app_status", app_state_label(s.state, s.machine), app_state_tone(s.state, s.machine), t, anim)
             })
             v.col("nav", ui.Box { h: .Hug, w: .Fill, gap: SPACE_4 }, |mut v| {
                 let sections = [Section.Containers, Section.Images, Section.Pods, Section.Volumes, Section.Networks]
@@ -314,13 +320,14 @@ fn draw_empty_state(
     t: DesignTokens,
     anim: ui.Transition,
     move action: Msg,
+    action_disabled: bool,
 ) {
     v.col("empty_state", ui.Box { h: .Fill, w: .Fill, gap: SPACE_8, align: .Center, justify: .Center, pad: ui.Insets.all(SPACE_24) }, |mut v| {
         let title_st = v.style(ui.Style { font: ui.Font.aligned(TYPE_LG, ui.FACE_SEMIBOLD, .Center), color: .Some(t.text) })
         v.text("empty_title", title, title_st)
         let detail_st = v.style(ui.Style { font: ui.Font.aligned(TYPE_MD, ui.FACE_REGULAR, .Center), color: .Some(t.muted) })
         v.text("empty_detail", detail, detail_st)
-        draw_button(mut v, "empty_action", action_label, ButtonSpec { kind: ui.kit.ButtonKind.Primary, small: false }, t, anim, move action)
+        draw_button(mut v, "empty_action", action_label, ButtonSpec { kind: ui.kit.ButtonKind.Primary, small: false, disabled: action_disabled }, t, anim, move action)
     })
 }
 
@@ -427,21 +434,31 @@ fn draw_container_row(
 fn draw_containers_content(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
     match s.state {
         UiState.Idle => {
-            draw_empty_state(mut v, "Ready", "Podman state has not been checked yet.", "Refresh", t, anim, Msg.Refresh)
+            draw_empty_state(mut v, "Ready", "Podman state has not been checked yet.", "Refresh", t, anim, Msg.Refresh, false)
         }
         UiState.Loading => {
-            draw_empty_state(mut v, "Loading", "Querying Podman...", "Refresh", t, anim, Msg.Refresh)
+            draw_empty_state(mut v, "Loading", "Querying Podman...", "Refresh", t, anim, Msg.Refresh, false)
         }
         UiState.Error { .. } => {
-            draw_empty_state(mut v, "Podman isn't running", "The Podman machine is stopped, so there are no containers to show.", "Start Podman machine", t, anim, Msg.StartMachine)
+            match s.machine {
+                MachinePhase.Starting => {
+                    draw_empty_state(mut v, "Starting Podman machine…", "Waiting for Podman to become available.", "Starting…", t, anim, Msg.StartMachine, true)
+                }
+                MachinePhase.Failed { msg } => {
+                    draw_empty_state(mut v, "Couldn't start Podman machine", msg, "Retry", t, anim, Msg.StartMachine, false)
+                }
+                MachinePhase.Idle => {
+                    draw_empty_state(mut v, "Podman isn't running", "The Podman machine is stopped, so there are no containers to show.", "Start Podman machine", t, anim, Msg.StartMachine, false)
+                }
+            }
         }
         UiState.Running { containers } => {
             if containers.is_empty() {
-                draw_empty_state(mut v, "No containers yet", "Podman is running but no containers exist.", "Run sample container", t, anim, Msg.RunSample)
+                draw_empty_state(mut v, "No containers yet", "Podman is running but no containers exist.", "Run sample container", t, anim, Msg.RunSample, false)
             } else {
                 let visible: Vec<Container> = visible_containers(containers, s.filter)
                 if visible.is_empty() {
-                    draw_empty_state(mut v, "No containers match", "Try adjusting the filter.", "Clear filter", t, anim, Msg.ClearFilter)
+                    draw_empty_state(mut v, "No containers match", "Try adjusting the filter.", "Clear filter", t, anim, Msg.ClearFilter, false)
                 } else {
                     v.scroll("container_list", ui.Box { w: .Fill, h: .Fill, gap: SPACE_4 }, |mut v| {
                         for c in visible {

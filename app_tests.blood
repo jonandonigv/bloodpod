@@ -286,3 +286,69 @@ test "podman ps JSON with null or published Ports parses into real container row
     let status = tray_status_of(cs)
     assert status == TrayStatus.Online { running: 1u64, total: 2u64 }
 }
+
+test "podman machine JSON parses and selects the default machine" {
+    let empty_raw = "[]"
+    let empty = try { parse_machines(empty_raw)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert empty.len() == 0u64
+    assert decide_machine(empty.view_of()) == MachineDecision.NoMachine
+
+    let raw = "[{\"Name\":\"other\",\"Default\":false,\"Running\":false,\"Starting\":false,\"Extra\":\"ignored\"},{\"Name\":\"default-one\",\"Default\":true,\"Running\":false,\"Starting\":false}]"
+    let machines = try { parse_machines(raw)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert machines.len() == 2u64
+    assert machines[0u64].Name == "other"
+    assert machines[1u64].Default
+    assert decide_machine(machines.view_of()) == MachineDecision.Start { name: "default-one" }
+
+    let fallback = "[{\"Name\":\"first\",\"Default\":false,\"Running\":false,\"Starting\":false},{\"Name\":\"second\",\"Default\":false,\"Running\":false,\"Starting\":false}]"
+    let fallback_machines = try { parse_machines(fallback)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert decide_machine(fallback_machines.view_of()) == MachineDecision.Start { name: "first" }
+}
+
+test "podman machine decision distinguishes running starting and stopped" {
+    let running = "[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":true,\"Starting\":false}]"
+    let running_machines = try { parse_machines(running)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert decide_machine(running_machines.view_of()) == MachineDecision.AlreadyRunning { name: "podman-machine-default" }
+
+    let starting = "[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":true}]"
+    let starting_machines = try { parse_machines(starting)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert decide_machine(starting_machines.view_of()) == MachineDecision.AlreadyStarting { name: "podman-machine-default" }
+}
+
+test "podman machine failure detail prefers stderr then last stdout line then exit status" {
+    let with_stderr = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: "ignored"
+        stderr: "  Error: VM does not exist  \n"
+    }
+    assert machine_failure_detail(with_stderr) == "Error: VM does not exist"
+
+    let with_stdout = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: "first line\nlast useful line\n\n"
+        stderr: "   "
+    }
+    assert machine_failure_detail(with_stdout) == "last useful line"
+
+    let bare = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: ""
+        stderr: ""
+    }
+    assert machine_failure_detail(bare) == "exited with status 125"
+}
+
+test "podman machine platform explanation only allows macOS" {
+    assert machine_platform_message(OS_TAG_MACOS) is .None
+    let linux_msg = machine_platform_message(0u8)
+    match linux_msg {
+        .Some(msg) => assert msg.contains("macOS")
+        .None => assert false
+    }
+}
+
+test "podman machine process errors distinguish missing binary from other failures" {
+    assert process_error_message(std.sys.IoError { kind: std.sys.IoKind.NotFound, path: "podman" }) == missing_binary_message()
+    let denied = process_error_message(std.sys.IoError { kind: std.sys.IoKind.Denied, path: "/opt/podman" })
+    assert denied.contains("Could not run Podman")
+}
