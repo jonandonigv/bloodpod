@@ -1,0 +1,1876 @@
+namespace app
+
+fn vt_containers(count: u64) -> Vec<Container> {
+    let out: Vec<Container> = Vec.new()
+    for i in 0..count {
+        let names: Vec<str> = Vec.new()
+        names.push("ctr-${i}")
+        let ports: Vec<Port> = Vec.new()
+        if i % 2u64 == 0u64 {
+            ports.push(Port { host_port: 8080u32, container_port: 80u32, protocol: "tcp" })
+        }
+        let state: str = if i % 3u64 == 0u64 { "running" } else if i % 3u64 == 1u64 { "exited" } else { "created" }
+        let status: str = if state == "running" { "Up 1 hour" } else if state == "exited" { "Exited (0)" } else { "Created" }
+        out.push(Container {
+            Id: "cid-${i}"
+            Names: names
+            Image: "docker.io/library/demo:latest"
+            State: state
+            Status: status
+            Ports: ports
+        })
+    }
+    out
+}
+
+fn vt_state(containers: Vec<Container>, mode: ThemeMode) -> AppState {
+    let s = AppState {}
+    s.state = UiState.Running { containers: containers.clone() }
+    s.theme_mode = mode
+    s.section_loaded = true
+    s
+}
+
+@derive(Copy)
+struct vt_View { app: view AppState }
+
+fn vt_draw(x: vt_View, mut v: ui.View<Msg>) {
+    draw(x.app, mut v)
+}
+
+fn vt_render(move s: AppState, theme: ui.tokens.Theme) -> ui.Scene<Msg> {
+    vt_render_size(move s, theme, 760.0, 520.0)
+}
+
+fn vt_render_size(move s: AppState, theme: ui.tokens.Theme, w_pt: f32, h_pt: f32) -> ui.Scene<Msg> {
+    let x = vt_View { app: s }
+    let w = ui.Scene.open<Msg>(512u64, w_pt, h_pt)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(theme)
+    let _ = w.step_with(x, mut sh, ui.OutlineText {}, vt_draw)
+    cleanup_state(move s)
+    w
+}
+
+@derive(Copy)
+struct vt_KeyState {
+    palette_open: bool = false
+    selected: u64 = 0u64
+    ran: bool = false
+    section_routed: bool = false
+    focused: bool = false
+}
+
+fn vt_key_draw(k: vt_KeyState, mut v: ui.View<Msg>) {
+    let app = AppState {}
+    app.state = UiState.Running { containers: vt_containers(3u64) }
+    app.section_loaded = true
+    if k.palette_open {
+        app.overlay = Overlay.Palette { state: PaletteState { selected: k.selected } }
+    }
+    draw(app, mut v)
+    cleanup_state(move app)
+}
+
+fn vt_key_on(mut k: vt_KeyState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        Msg.PaletteOpen => { k.palette_open = true }
+        Msg.PaletteClose | Msg.OverlayClose => {
+            k.palette_open = false
+        }
+        Msg.PaletteRun | Msg.PaletteRunAt { index: _ } => {
+            k.palette_open = false
+            k.ran = true
+        }
+        Msg.PaletteMove { delta } => {
+            if delta > 0i64 {
+                k.selected += 1u64
+            } else if k.selected > 0u64 {
+                k.selected -= 1u64
+            }
+        }
+        Msg.SelectSection { section } => {
+            if section is Section.Images {
+                k.section_routed = true
+            }
+        }
+        _ => {}
+    }
+    move cmds
+}
+
+fn vt_root() -> ui.Id { ui.key("root") }
+fn vt_main() -> ui.Id { vt_root().child("frame").child("main") }
+fn vt_sidebar() -> ui.Id { vt_root().child("frame").child("sidebar") }
+fn vt_list() -> ui.Id { vt_main().child("containers_view").child("container_list") }
+fn vt_row(id: str) -> ui.Id { vt_list().child("row_${id}") }
+
+fn vt_rect(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(ix) = w.slab.shown.find(id) else {
+        assert false
+        return ui.Rect.zero()
+    }
+    w.slab.shown.presented[ix]
+}
+
+test "chrome inset clears brand header rows and overlays and reflows in fullscreen" {
+    let chrome_rect = ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 }
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.chrome_rect = Option.Some { value: chrome_rect }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let brand = vt_sidebar().child("sidebar_top").child("brand")
+    let title = brand.child("app_title")
+    let badge = brand.child("app_status")
+    let header = vt_main().child("containers_view").child("containers_header")
+    assert vt_rect(w, brand).y == 40.0
+    assert vt_rect(w, title).y >= 32.0
+    assert vt_rect(w, badge).y >= 32.0
+    assert vt_rect(w, header).y == 40.0
+    assert vt_rect(w, brand).right() <= SIDEBAR_W - SPACE_8
+    assert vt_rect(w, title).right() <= vt_rect(w, badge).x
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let min_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    min_state.chrome_rect = Option.Some { value: chrome_rect }
+    let wm = vt_render_size(move min_state, ui.tokens.Theme.Dark, 640.0, 420.0)
+    let min_brand = vt_rect(wm, brand)
+    let min_title = vt_rect(wm, title)
+    let min_badge = vt_rect(wm, badge)
+    assert min_brand.y == 40.0
+    assert min_title.right() <= min_badge.x
+    assert min_badge.right() <= SIDEBAR_W - SPACE_8
+    assert vt_rect(wm, header).y == 40.0
+
+    let full_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    full_state.chrome_rect = Option.Some { value: ChromeRect { x: 0.0, y: 0.0, w: 760.0, h: 520.0 } }
+    let wf = vt_render(move full_state, ui.tokens.Theme.Dark)
+    assert vt_rect(wf, brand).y == 8.0
+    assert vt_rect(wf, header).y == 8.0
+}
+
+test "edge-aware chrome insets stay inside the safe area for shell and overlays" {
+    let rect = ChromeRect { x: 12.0, y: 34.0, w: 736.0, h: 460.0 }
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.chrome_rect = Option.Some { value: rect }
+    s.last_action = "stopped"
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let sidebar = vt_rect(w, vt_sidebar())
+    let header = vt_main().child("containers_view").child("containers_header")
+    let last_action = header.child("last_action")
+    assert sidebar.x == 12.0 && sidebar.y == 34.0
+    assert sidebar.right() == 164.0 && sidebar.bottom() == 494.0
+    assert vt_rect(w, vt_sidebar().child("sidebar_top").child("brand")).x == 20.0
+    assert vt_rect(w, header).x == 172.0
+    assert vt_rect(w, header).y == 42.0
+    assert vt_rect(w, last_action).right() <= 760.0 - 12.0 - 8.0
+
+    let palette_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    palette_state.chrome_rect = Option.Some { value: rect }
+    palette_state.overlay = Overlay.Palette { state: PaletteState {} }
+    let wp = vt_render(move palette_state, ui.tokens.Theme.Dark)
+    let palette = vt_root().child("palette")
+    let palette_panel = palette.child("frame").child("middle").child("panel")
+    assert vt_rect(wp, palette).x == 12.0 && vt_rect(wp, palette).y == 34.0
+    assert vt_rect(wp, palette).w == 736.0 && vt_rect(wp, palette).h == 460.0
+    assert vt_rect(wp, palette_panel).y >= 34.0
+    assert vt_rect(wp, palette_panel).right() <= 748.0
+
+    let menu_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    menu_state.chrome_rect = Option.Some { value: rect }
+    menu_state.overlay = Overlay.RowMenu { id: "cid-0" }
+    let wmn = vt_render(move menu_state, ui.tokens.Theme.Dark)
+    let menu_panel = vt_root().child("row_menu").child("frame").child("middle").child("panel")
+    assert vt_rect(wmn, menu_panel).y >= 34.0
+    assert vt_rect(wmn, menu_panel).right() <= 748.0
+
+    let dialog_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    dialog_state.chrome_rect = Option.Some { value: rect }
+    dialog_state.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    let wd = vt_render(move dialog_state, ui.tokens.Theme.Dark)
+    let dialog = vt_root().child("confirm_remove_dialog")
+    let dialog_panel = dialog.child("center").child("middle").child("panel")
+    assert vt_rect(wd, dialog).y == 34.0 && vt_rect(wd, dialog).h == 460.0
+    assert vt_rect(wd, dialog_panel).y >= 34.0
+    assert vt_rect(wd, dialog_panel).bottom() <= 494.0
+}
+
+fn vt_count_rule(fs: Vec<ui.LayoutFinding>, want: ui.LayoutRule) -> u64 {
+    let n: u64 = 0u64
+    for f in fs {
+        if f.rule == want { n += 1u64 }
+    }
+    n
+}
+
+fn vt_low_contrast(w: ui.Scene<Msg>, theme: ui.tokens.Theme) -> u64 {
+    let out: Vec<ui.LayoutFinding> = Vec.new()
+    ui.lint_contrast(w, ui.ContrastConfig { theme }, mut out)
+    vt_count_rule(out, ui.LayoutRule.LowContrast)
+}
+
+fn vt_count_buttons(w: ui.Scene<Msg>, root: ui.Id) -> u64 {
+    let .Some(ix) = w.slab.v.decl.find(root) else { return 0u64 }
+    let start: u64 = ix.to_u64()
+    let end: u64 = w.slab.v.decl.end[ix.to_u64()].to_u64()
+    let n: u64 = 0u64
+    for i in start..end {
+        if w.slab.v.decl.kind[i] is ui.engine.Kind.Button {
+            n += 1u64
+        }
+    }
+    n
+}
+
+fn vt_luma(c: ui.Color) -> f64 {
+    0.2126 * c.r.to_f64() + 0.7152 * c.g.to_f64() + 0.0722 * c.b.to_f64()
+}
+
+fn vt_contrast(a: ui.Color, b: ui.Color) -> f64 {
+    let la: f64 = vt_luma(a)
+    let lb: f64 = vt_luma(b)
+    let hi: f64 = if la >= lb { la } else { lb }
+    let lo: f64 = if la >= lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+test "tokens expose one scale, themes, motion helpers, and WCAG AA pairs" {
+    assert TYPE_SM == 11.0 && TYPE_MD == 13.0 && TYPE_LG == 16.0
+    assert RADIUS_SM == 4.0 && RADIUS_MD == 6.0 && RADIUS_LG == 8.0
+    assert SPACE_4 == 4.0 && SPACE_8 == 8.0 && SPACE_12 == 12.0 && SPACE_16 == 16.0 && SPACE_24 == 24.0
+    let dark = tokens_for(ThemeMode.Dark)
+    let light = tokens_for(ThemeMode.Light)
+    assert dark.theme is ui.tokens.Theme.Dark
+    assert light.theme is ui.tokens.Theme.Light
+    assert dark.bg != light.bg && dark.text != light.text
+    assert dark.text != light.text
+    let tr = transition_for(false)
+    match tr {
+        .Curve(spring) => {
+            assert spring.duration == 0.15
+            assert spring.bounce == 0.0
+        }
+        _ => assert false
+    }
+    assert transition_for(true) is .Snap
+    assert motion_pref_for(false) is ui.MotionPref.Full
+    assert motion_pref_for(true) is ui.MotionPref.Reduced
+    let rm_state = AppState { reduced_motion: true }
+    assert is_reduced_motion(rm_state)
+    cleanup_state(move rm_state)
+    let modes = [dark, light]
+    for t in modes {
+        assert vt_contrast(t.text, t.bg) >= 4.5
+        assert vt_contrast(t.text, t.surface) >= 4.5
+        assert vt_contrast(t.text, t.surface_hover) >= 4.5
+        assert vt_contrast(t.text, t.accent_soft) >= 4.5
+        assert vt_contrast(t.muted, t.bg) >= 4.5
+        assert vt_contrast(t.muted, t.sidebar) >= 4.5
+        assert vt_contrast(t.muted, t.surface) >= 4.5
+        assert vt_contrast(t.muted, t.surface_hover) >= 4.5
+        assert vt_contrast(t.muted, t.accent_soft) >= 4.5
+        assert vt_contrast(t.accent_text, t.accent) >= 4.5
+        assert vt_contrast(t.danger_text, t.danger_bg) >= 4.5
+        assert vt_contrast(t.ok_text, t.ok_bg) >= 4.5
+        assert vt_contrast(t.warn_text, t.warn_bg) >= 4.5
+    }
+}
+
+test "browse renders twelve containers with ten visible rows and clean contrast/layout in both themes" {
+    let themes = [ui.tokens.Theme.Dark, ui.tokens.Theme.Light]
+    let modes = [ThemeMode.Dark, ThemeMode.Light]
+    for ti in 0..2u64 {
+        let th = themes[ti]
+        let s = vt_state(vt_containers(12u64), modes[ti])
+        let w = vt_render(move s, th)
+        let ids: Vec<ui.Id> = Vec.new()
+        for i in 0..12u64 {
+            ids.push(vt_row("cid-${i}"))
+        }
+        let snaps = ui.snapshot_rects(w, ids.view_of())
+        let list_rect = w.rect_of(vt_list()) ?? ui.Rect.new(0.0, 0.0, 760.0, 520.0)
+        let visible: u64 = 0u64
+        for snap in snaps {
+            let r = snap.rect
+            if r.x >= 0.0 && r.y >= 0.0 && r.right() <= 760.0 && r.bottom() <= 520.0
+                && r.y >= list_rect.y - 0.5 && r.bottom() <= list_rect.bottom() + 0.5 {
+                visible += 1u64
+            }
+        }
+        assert visible >= 10u64
+        assert vt_low_contrast(w, th) == 0u64
+        let findings = ui.lint_layout(w, ui.LayoutLintConfig { theme: th })
+        assert findings.len() == 0u64
+        assert w.slab.v.decl.find(vt_sidebar().child("sidebar_footer").child("palette_trigger")) is .Some(_)
+        assert w.slab.v.decl.find(vt_main().child("containers_view").child("toolbar").child("toolbar_actions").child("refresh")) is .Some(_)
+        assert w.slab.v.decl.find(vt_main().child("containers_view").child("toolbar").child("toolbar_filters").child("state_filter")) is .Some(_)
+        assert w.slab.v.decl.find(vt_main().child("containers_view").child("toolbar").child("toolbar_filters").child("sort_key")) is .Some(_)
+    }
+}
+
+test "row exposes one contextual primary action, overflow trigger, and optimistic pending state" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let running_row = vt_row("cid-0")
+    assert w.slab.v.decl.find(running_row.child("primary_cid-0")) is .Some(_)
+    assert w.slab.v.decl.find(running_row.child("exec_cid-0")) is .Some(_)
+    assert w.slab.v.decl.find(running_row.child("overflow_cid-0")) is .Some(_)
+    assert w.slab.shown.find(running_row.child("exec_cid-0")) is .Some(_)
+    assert vt_count_buttons(w, running_row) == 3u64
+    let exited_row = vt_row("cid-1")
+    assert w.slab.v.decl.find(exited_row.child("primary_cid-1")) is .Some(_)
+    assert w.slab.v.decl.find(exited_row.child("exec_cid-1")) is .None
+    assert w.slab.shown.find(exited_row.child("exec_cid-1")) is .None
+    assert w.slab.v.decl.find(exited_row.child("overflow_cid-1")) is .Some(_)
+    assert vt_count_buttons(w, exited_row) == 2u64
+    let created_row = vt_row("cid-2")
+    assert w.slab.v.decl.find(created_row.child("primary_cid-2")) is .Some(_)
+    assert w.slab.v.decl.find(created_row.child("exec_cid-2")) is .None
+    assert w.slab.shown.find(created_row.child("exec_cid-2")) is .None
+    assert w.slab.v.decl.find(created_row.child("overflow_cid-2")) is .Some(_)
+    assert vt_count_buttons(w, created_row) == 2u64
+
+    let pending_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    pending_state.pending = Option.Some(PendingAction { id: "cid-0", verb: ActionVerb.Start })
+    let wp = vt_render(move pending_state, ui.tokens.Theme.Dark)
+    let primary_id = vt_row("cid-0").child("primary_cid-0")
+    let .Some(primary_ix) = wp.slab.shown.find(primary_id) else { assert false; return }
+    let exec_id = vt_row("cid-0").child("exec_cid-0")
+    let .Some(exec_ix) = wp.slab.shown.find(exec_id) else { assert false; return }
+    let t = tokens_for(ThemeMode.Dark)
+    assert wp.slab.shown.style[primary_ix].bg == .Some(t.surface_hover)
+    assert wp.slab.shown.style[exec_ix].bg == .Some(t.surface_hover)
+    assert vt_low_contrast(wp, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wp, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+fn vt_check_empty(move s: AppState) {
+    let t = tokens_for(ThemeMode.Dark)
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert w.slab.v.decl.find(empty_id) is .Some(_)
+    assert vt_count_buttons(w, empty_id) == 1u64
+    let action_id = empty_id.child("empty_action")
+    let .Some(ax) = w.slab.shown.find(action_id) else { assert false; return }
+    assert w.slab.shown.style[ax].bg == .Some(t.accent)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "empty states each render exactly one primary action" {
+    vt_check_empty(move AppState {})
+    vt_check_empty(move AppState { state: UiState.Loading })
+    vt_check_empty(move AppState { state: UiState.Error { msg: "Podman isn't running" } })
+    vt_check_empty(move AppState { state: UiState.Running { containers: Vec.new<Container>() } })
+    let no_match_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    no_match_state.filter.filter_field.value = "does-not-exist"
+    vt_check_empty(move no_match_state)
+}
+
+test "inspector details and tabs render across themes" {
+    let tabs = [InspectorTab.Details, InspectorTab.Logs, InspectorTab.Inspect, InspectorTab.Metrics]
+    let texts = ["", "log output", "inspect output", "metrics output"]
+    for th in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+        for i in 0..tabs.len() {
+            let s = vt_state(vt_containers(3u64), if th is ui.tokens.Theme.Dark { ThemeMode.Dark } else { ThemeMode.Light })
+            s.mode = Mode.Inspect { id: "cid-0", name: "ctr-0", tab: tabs[i], text: texts[i].clone() }
+            let w = vt_render(move s, th)
+            let inspector = vt_main().child("inspector")
+            assert w.slab.v.decl.find(inspector) is .Some(_)
+            assert w.slab.v.decl.find(inspector.child("inspector_header").child("inspector_name")) is .Some(_)
+            assert w.slab.v.decl.find(inspector.child("inspector_tabs")) is .Some(_)
+            let panel = inspector.child("inspector_panel")
+            if tabs[i] is InspectorTab.Details {
+                assert w.slab.v.decl.find(panel.child("details_fields").child("detail_id")) is .Some(_)
+                assert w.slab.v.decl.find(panel.child("details_fields").child("detail_ports")) is .Some(_)
+            } else {
+                assert w.slab.v.decl.find(panel.child("inspector_text_scroll").child("inspector_text")) is .Some(_)
+            }
+            assert vt_low_contrast(w, th) == 0u64
+            assert ui.lint_layout(w, ui.LayoutLintConfig { theme: th }).len() == 0u64
+        }
+    }
+}
+
+test "exec terminal view and resource section views render cleanly" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.mode = Mode.Exec { session: new_exec_session(1u64, "cid-0", "ctr-0") }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let panel = vt_main().child("terminal_panel")
+    assert w.slab.v.decl.find(panel) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("terminal_hdr").child("terminal_hdr_actions").child("exec_close")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("terminal_input")) is .Some(_)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let light = AppState { section: Section.Images, section_text: "docker.io/library/demo:latest  cid  10MB", section_loaded: true, theme_mode: ThemeMode.Light }
+    let wl = vt_render(move light, ui.tokens.Theme.Light)
+    let section = vt_main().child("section_view")
+    assert wl.slab.v.decl.find(section.child("section_panel").child("section_scroll").child("section_text")) is .Some(_)
+    assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+}
+
+test "confirm remove dialog renders destructive actions and cancel" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let dialog = vt_root().child("confirm_remove_dialog")
+    let panel = dialog.child("center").child("middle").child("panel")
+    assert w.slab.v.decl.find(dialog) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("title")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("confirm_detail")) is .Some(_)
+    let confirm_id = panel.child("confirm_actions").child("confirm_remove")
+    assert w.slab.v.decl.find(confirm_id) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("confirm_actions").child("cancel_remove")) is .Some(_)
+    let .Some(ix) = w.slab.shown.find(confirm_id) else { assert false; return }
+    assert w.slab.shown.style[ix].bg == .Some(tokens_for(ThemeMode.Dark).danger_bg)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+
+    let sl = vt_state(vt_containers(3u64), ThemeMode.Light)
+    sl.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    let wl = vt_render(move sl, ui.tokens.Theme.Light)
+    assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+}
+
+test "row menu popover renders actions and hides invalid exec/restart" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.overlay = Overlay.RowMenu { id: "cid-0" }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let menu = vt_root().child("row_menu")
+    let panel = menu.child("frame").child("middle").child("panel")
+    assert w.slab.v.decl.find(menu) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_details")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_logs")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_inspect")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_metrics")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_exec")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("menu_restart")) is .Some(_)
+    let remove_id = panel.child("menu_remove")
+    assert w.slab.v.decl.find(remove_id) is .Some(_)
+    let .Some(rm_ix) = w.slab.shown.find(remove_id) else { assert false; return }
+    assert w.slab.shown.style[rm_ix].bg == .Some(tokens_for(ThemeMode.Dark).danger_bg)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+
+    let exited = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    exited.overlay = Overlay.RowMenu { id: "cid-1" }
+    let we = vt_render(move exited, ui.tokens.Theme.Dark)
+    assert we.slab.v.decl.find(panel.child("menu_exec")) is .None
+    assert we.slab.v.decl.find(panel.child("menu_restart")) is .Some(_)
+
+    let created = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    created.overlay = Overlay.RowMenu { id: "cid-2" }
+    let wc = vt_render(move created, ui.tokens.Theme.Dark)
+    assert wc.slab.v.decl.find(panel.child("menu_exec")) is .None
+    assert wc.slab.v.decl.find(panel.child("menu_restart")) is .None
+
+    let light = vt_state(vt_containers(3u64), ThemeMode.Light)
+    light.overlay = Overlay.RowMenu { id: "cid-0" }
+    let wl = vt_render(move light, ui.tokens.Theme.Light)
+    assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+}
+
+test "palette overlay renders and Cmd-K / Ctrl-K route with arrows, enter, escape" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.overlay = Overlay.Palette { state: PaletteState {} }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let palette = vt_root().child("palette")
+    let panel = palette.child("frame").child("middle").child("panel")
+    assert w.slab.v.decl.find(palette) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("palette_query")) is .Some(_)
+    assert w.slab.v.decl.find(panel.child("palette_list_wrap").child("palette_list").child("cmd_0")) is .Some(_)
+    assert w.slab.v.decl.find(palette_query_key()) is .Some(_)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let filtered_state = vt_state(vt_containers(3u64), ThemeMode.Light)
+    let ps = PaletteState {}
+    ps.query_field.value = "METRICS"
+    filtered_state.overlay = Overlay.Palette { state: move ps }
+    let wf = vt_render(move filtered_state, ui.tokens.Theme.Light)
+    let flist = vt_root().child("palette").child("frame").child("middle").child("panel").child("palette_list_wrap").child("palette_list")
+    assert wf.slab.v.decl.find(flist.child("cmd_11")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_19")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_26")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_0")) is .None
+    assert vt_low_contrast(wf, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wf, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+
+    let keys = vt_KeyState {}
+    let wc = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+    wc.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Char { ch: 107u32 }, mods: ui.Mods { cmd: true } }, vt_key_draw, vt_key_on)
+    assert keys.palette_open
+    let sh_p = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_p, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Down }, vt_key_draw, vt_key_on)
+    assert keys.selected == 1u64
+    wc.input_with(mut keys, ui.Input.Key { key: .Up }, vt_key_draw, vt_key_on)
+    assert keys.selected == 0u64
+    wc.input_with(mut keys, ui.Input.Key { key: .Escape }, vt_key_draw, vt_key_on)
+    assert !keys.palette_open
+    assert !keys.ran
+    let sh_c = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_c, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Char { ch: 107u32 }, mods: ui.Mods { ctrl: true } }, vt_key_draw, vt_key_on)
+    assert keys.palette_open
+    let sh_p2 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_p2, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Enter }, vt_key_draw, vt_key_on)
+    assert !keys.palette_open
+    assert keys.ran
+    let cmd0 = vt_root().child("palette").child("frame").child("middle").child("panel").child("palette_list_wrap").child("palette_list").child("cmd_0")
+    wc.input_with(mut keys, ui.Input.Key { key: .Char { ch: 107u32 }, mods: ui.Mods { cmd: true } }, vt_key_draw, vt_key_on)
+    let sh_p3 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_p3, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Activate { id: cmd0 }, vt_key_draw, vt_key_on)
+    assert !keys.palette_open
+    let sh_f = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_f, ui.OutlineText {}, vt_key_draw)
+    let nav_images = vt_sidebar().child("sidebar_top").child("nav").child("nav_images")
+    wc.input_with(mut keys, ui.Input.Activate { id: nav_images }, vt_key_draw, vt_key_on)
+    assert keys.section_routed
+    let sh_f2 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh_f2, ui.OutlineText {}, vt_key_draw)
+    wc.input_with(mut keys, ui.Input.Key { key: .Tab }, vt_key_draw, vt_key_on)
+    assert !wc.focused().is_none()
+}
+
+test "opening the palette keeps underlying row rects invariant" {
+    let s = vt_state(vt_containers(12u64), ThemeMode.Dark)
+    let w_before = vt_render(move s, ui.tokens.Theme.Dark)
+    let ids: Vec<ui.Id> = Vec.new()
+    for i in 0..12u64 {
+        ids.push(vt_row("cid-${i}"))
+    }
+    let before = ui.snapshot_rects(w_before, ids.view_of())
+
+    let with_palette = vt_state(vt_containers(12u64), ThemeMode.Dark)
+    with_palette.overlay = Overlay.Palette { state: PaletteState {} }
+    let w_after = vt_render(move with_palette, ui.tokens.Theme.Dark)
+    let after = ui.snapshot_rects(w_after, ids.view_of())
+    let out: Vec<ui.LayoutFinding> = Vec.new()
+    ui.lint_layout_invariance(before.view_of(), after.view_of(), 0.05, mut out)
+    assert out.len() == 0u64
+    assert after.len() >= 10u64
+}
+
+test "reduced motion snaps custom transitions in drawn controls" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.reduced_motion = true
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let refresh_id = vt_main().child("containers_view").child("toolbar").child("toolbar_actions").child("refresh")
+    let .Some(ix) = w.slab.shown.find(refresh_id) else { assert false; return }
+    assert w.slab.shown.style[ix].transition is .Snap
+
+    let normal = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let wn = vt_render(move normal, ui.tokens.Theme.Dark)
+    let .Some(ixn) = wn.slab.shown.find(refresh_id) else { assert false; return }
+    match wn.slab.shown.style[ixn].transition {
+        .Curve(spring) => assert spring.duration == 0.15
+        _ => assert false
+    }
+    let refresh_style = wn.slab.shown.style[ixn]
+    assert refresh_style.hover_bg is .Some(_)
+    assert refresh_style.pressed_bg is .Some(_)
+    assert !refresh_style.focus_for.is_none()
+    let .Some(rix) = wn.slab.shown.find(vt_row("cid-0")) else { assert false; return }
+    let row_style = wn.slab.shown.style[rix]
+    assert row_style.hover_bg is .Some(_)
+    assert row_style.pressed_bg is .Some(_)
+    assert !row_style.focus_for.is_none()
+}
+
+test "optimistic actions and refresh validation helpers are pure and preserve state" {
+    assert optimistic_verb_label(ActionVerb.Start) == "starting"
+    assert optimistic_verb_label(ActionVerb.Stop) == "stopping"
+    assert optimistic_verb_label(ActionVerb.Restart) == "restarting"
+    assert optimistic_verb_label(ActionVerb.Remove) == "removing"
+    assert optimistic_action_label(ActionVerb.Start) == "Starting…"
+    assert optimistic_action_label(ActionVerb.Remove) == "Removing…"
+    assert action_valid_for_state(ActionVerb.Start, "exited")
+    assert !action_valid_for_state(ActionVerb.Start, "running")
+    assert action_valid_for_state(ActionVerb.Stop, "running")
+    assert !action_valid_for_state(ActionVerb.Stop, "created")
+    assert action_valid_for_state(ActionVerb.Restart, "exited")
+    assert !action_valid_for_state(ActionVerb.Restart, "created")
+    assert action_valid_for_state(ActionVerb.Remove, "running")
+    assert action_valid_for_state(ActionVerb.Remove, "created")
+    assert primary_verb_for_state("running") == ActionVerb.Stop
+    assert primary_verb_for_state("exited") == ActionVerb.Start
+    let pending = PendingAction { id: "cid-0", verb: ActionVerb.Stop }
+    assert active_pending_verb(Option.Some(pending), "cid-0") is .Some(ActionVerb.Stop)
+    assert active_pending_verb(Option.None, "cid-0") is .None
+
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let cmds = ui.Cmds.new<Msg>()
+    begin_pending_action(mut s, "cid-1", ActionVerb.Start, mut cmds)
+    match s.pending {
+        .Some(p) => {
+            assert p.id == "cid-1"
+            assert p.verb is ActionVerb.Start
+        }
+        .None => assert false
+    }
+    assert cmds.len() == 1u64
+    let effect = cmds.pop()
+    match effect {
+        .Some(e) => match e {
+            ui.Effect.After { delay_ns, msg } => {
+                assert delay_ns == 16_000_000u64
+                assert delay_ns < 100_000_000u64
+                match msg {
+                    Msg.ActionFinish { id, verb } => {
+                        assert id == "cid-1"
+                        assert verb is ActionVerb.Start
+                    }
+                    _ => assert false
+                }
+            }
+            _ => assert false
+        }
+        .None => assert false
+    }
+    let duplicate_cmds = ui.Cmds.new<Msg>()
+    begin_pending_action(mut s, "cid-0", ActionVerb.Stop, mut duplicate_cmds)
+    assert duplicate_cmds.len() == 0u64
+    match s.pending {
+        .Some(p) => assert p.id == "cid-1"
+        .None => assert false
+    }
+
+    assert refresh_starts_loading(UiState.Idle)
+    assert !refresh_starts_loading(UiState.Loading)
+    assert !refresh_starts_loading(UiState.Error { msg: "down" })
+    let containers = vt_containers(3u64)
+    let kept_mode = mode_after_refresh(Mode.Inspect { id: "cid-0", name: "ctr-0", tab: InspectorTab.Logs, text: "logs" }, containers)
+    match kept_mode {
+        Mode.Inspect { id, name, tab, text } => {
+            assert id == "cid-0" && name == "ctr-0" && text == "logs"
+            assert tab is InspectorTab.Logs
+        }
+        _ => assert false
+    }
+    let dropped_mode = mode_after_refresh(Mode.Inspect { id: "missing", name: "x", tab: InspectorTab.Metrics, text: "m" }, containers)
+    assert dropped_mode is Mode.Browse
+    let kept_confirm = mode_after_refresh(Mode.ConfirmRemove { id: "cid-2", name: "ctr-2" }, containers)
+    match kept_confirm {
+        Mode.ConfirmRemove { id, name } => assert id == "cid-2" && name == "ctr-2"
+        _ => assert false
+    }
+    let dropped_confirm = mode_after_refresh(Mode.ConfirmRemove { id: "missing", name: "x" }, containers)
+    assert dropped_confirm is Mode.Browse
+    let kept_overlay = overlay_after_refresh(Overlay.RowMenu { id: "cid-1" }, containers)
+    match kept_overlay {
+        Overlay.RowMenu { id } => assert id == "cid-1"
+        _ => assert false
+    }
+    let dropped_overlay = overlay_after_refresh(Overlay.RowMenu { id: "missing" }, containers)
+    assert dropped_overlay is Overlay.None
+    let kept_palette = overlay_after_refresh(Overlay.Palette { state: PaletteState {} }, containers)
+    assert kept_palette is Overlay.Palette { .. }
+    cleanup_state(move s)
+}
+
+fn vt_has_cmd(commands: Vec<PaletteCommand>, label: str) -> bool {
+    for c in commands {
+        if c.label == label { return true }
+    }
+    false
+}
+
+test "redraw preserves filter focus and refreshing keeps rows rendered" {
+    let keys = vt_KeyState {}
+    let wc = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+    wc.prefer(.Instant)
+    let sh0 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh0, ui.OutlineText {}, vt_key_draw)
+    let filter_id = vt_main().child("containers_view").child("toolbar").child("toolbar_filters").child("filter_text")
+    wc.input_with(mut keys, ui.Input.Focus { id: filter_id }, vt_key_draw, vt_key_on)
+    assert wc.focused() == filter_id
+    let sh1 = ui.Window.headless(.Dark)
+    let _ = wc.step_with(keys, mut sh1, ui.OutlineText {}, vt_key_draw)
+    assert wc.focused() == filter_id
+
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.refreshing = true
+    s.filter.filter_field.value = "ctr-1"
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    assert w.slab.v.decl.find(vt_row("cid-1")) is .Some(_)
+    assert w.slab.v.decl.find(vt_row("cid-0")) is .None
+    let refreshing_id = vt_main().child("containers_view").child("toolbar").child("toolbar_actions").child("refreshing_label")
+    assert w.slab.v.decl.find(refreshing_id) is .Some(_)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "real update routes palette, guards invalid exec, and starts optimistic pending" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess } {
+            let s = AppState {}
+            s.state = UiState.Running { containers: vt_containers(3u64) }
+            s.section_loaded = true
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteOpen, mut cmds)
+            assert cmds.len() == 1u64
+            match s.overlay {
+                Overlay.Palette { state } => assert state.selected == 0u64
+                _ => assert false
+            }
+            let cmds_move = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteMove { delta: 1 }, mut cmds_move)
+            match s.overlay {
+                Overlay.Palette { state } => assert state.selected == 1u64
+                _ => assert false
+            }
+            let ps = PaletteState {}
+            ps.query_field.value = "Toggle theme"
+            s.overlay = Overlay.Palette { state: move ps }
+            let cmds_run = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteRun, mut cmds_run)
+            assert s.theme_mode is ThemeMode.Light
+            assert s.overlay is Overlay.None
+            s.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+            let cmds_guard = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PaletteOpen, mut cmds_guard)
+            assert s.overlay is Overlay.None
+            s.mode = Mode.Browse
+            let cmds_exec = ui.Cmds.new<Msg>()
+            on(mut s, Msg.ExecOpen { id: "cid-1", name: "ctr-1" }, mut cmds_exec)
+            assert s.mode is Mode.Browse
+            assert s.exec_seq == 0u64
+            let cmds_start = ui.Cmds.new<Msg>()
+            on(mut s, Msg.Start { id: "cid-1" }, mut cmds_start)
+            assert cmds_start.len() == 1u64
+            match s.pending {
+                .Some(p) => assert p.id == "cid-1" && p.verb is ActionVerb.Start
+                .None => assert false
+            }
+            cleanup_state(move s)
+        }
+    }
+}
+
+@derive(Copy)
+struct vt_E2EApp { app: view std.sync.Mutex<AppState> }
+
+fn vt_e2e_draw(x: vt_E2EApp, mut v: ui.View<Msg>) {
+    std.sync.Mutex.with(x.app, |mut s: AppState| {
+        draw(s, mut v)
+    })
+}
+
+fn vt_e2e_on(mut x: vt_E2EApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    std.sync.Mutex.with(x.app, |mut s: AppState| {
+        let sink = move cmds
+        on(mut s, move msg, mut sink)
+        sink
+    })
+}
+
+fn vt_row_menu_panel() -> ui.Id {
+    vt_root().child("row_menu").child("frame").child("middle").child("panel")
+}
+
+fn vt_drain_open(ch: std.sync.Channel<TerminalCommand>) {
+    let recv_res: std.Result<TerminalCommand, std.sync.TryRecvError> = ch.try_recv()
+    match move recv_res {
+        .Ok(cmd) => match move cmd {
+            TerminalCommand.Open { session, container_id, container_name, rows, cols } => {
+                assert session == 1u64
+                assert container_id == "cid-0"
+                assert container_name == "ctr-0"
+                assert rows == EXEC_ROWS
+                assert cols == EXEC_COLS
+            }
+            _ => assert false
+        }
+        _ => assert false
+    }
+}
+
+fn vt_drain_input(ch: std.sync.Channel<TerminalCommand>, want: str) {
+    let recv_res: std.Result<TerminalCommand, std.sync.TryRecvError> = ch.try_recv()
+    match move recv_res {
+        .Ok(cmd) => match move cmd {
+            TerminalCommand.Input { session, bytes } => {
+                assert session == 1u64
+                assert !bytes.is_empty()
+                let got: str = std.bytes.to_str(bytes.view_of()) ?? ""
+                assert got == want
+            }
+            _ => assert false
+        }
+        _ => assert false
+    }
+}
+
+test "e2e row More -> Exec opens terminal and routes typed input" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess } {
+            let commands_ch = std.sync.Channel.new<TerminalCommand>(16u64)
+            let s = AppState {
+                state: UiState.Running { containers: vt_containers(3u64) }
+                theme_mode: ThemeMode.Dark
+                section_loaded: true
+                exec_commands: Option.Some(commands_ch.sink())
+            }
+            let app_mutex: std.sync.Mutex<AppState> = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+            let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+            let overflow_id = vt_row("cid-0").child("overflow_cid-0")
+            assert w.slab.shown.find(overflow_id) is .Some(_)
+            w.input_with(mut app, ui.Input.Activate { id: overflow_id }, vt_e2e_draw, vt_e2e_on)
+            let sh1 = ui.Window.headless(ui.tokens.Theme.Dark)
+            let _ = w.step_with(app, mut sh1, ui.OutlineText {}, vt_e2e_draw)
+            let menu_exec = vt_row_menu_panel().child("menu_exec")
+            assert w.slab.shown.find(menu_exec) is .Some(_)
+            w.input_with(mut app, ui.Input.Activate { id: menu_exec }, vt_e2e_draw, vt_e2e_on)
+            vt_drain_open(commands_ch)
+            let sh2 = ui.Window.headless(ui.tokens.Theme.Dark)
+            let _ = w.step_with(app, mut sh2, ui.OutlineText {}, vt_e2e_draw)
+            assert w.focused() == exec_input_key()
+            w.input_with(mut app, ui.Input.Commit { text: "echo hi", composed: false }, vt_e2e_draw, vt_e2e_on)
+            vt_drain_input(commands_ch, "echo hi")
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            match s.mode {
+                Mode.Exec { session } => {
+                    assert session.seq == 1u64
+                    assert session.phase is ExecPhase.Starting
+                    assert session.container_id == "cid-0"
+                    assert session.container_name == "ctr-0"
+                }
+                _ => assert false
+            }
+            assert s.exec_seq == 1u64
+            assert s.overlay is Overlay.None
+            cleanup_state(move s)
+            std.sync.Channel.release<TerminalCommand>(move commands_ch)
+        }
+    }
+}
+
+test "e2e direct Exec button opens terminal only on running rows" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess } {
+            let commands_ch = std.sync.Channel.new<TerminalCommand>(16u64)
+            let s = AppState {
+                state: UiState.Running { containers: vt_containers(3u64) }
+                theme_mode: ThemeMode.Dark
+                section_loaded: true
+                exec_commands: Option.Some(commands_ch.sink())
+            }
+            let app_mutex: std.sync.Mutex<AppState> = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+            let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+            let running_exec = vt_row("cid-0").child("exec_cid-0")
+            assert w.slab.shown.find(running_exec) is .Some(_)
+            assert w.slab.shown.find(vt_row("cid-1").child("exec_cid-1")) is .None
+            w.input_with(mut app, ui.Input.Activate { id: running_exec }, vt_e2e_draw, vt_e2e_on)
+            vt_drain_open(commands_ch)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            match s.mode {
+                Mode.Exec { session } => {
+                    assert session.seq == 1u64
+                    assert session.phase is ExecPhase.Starting
+                    assert session.container_id == "cid-0"
+                    assert session.container_name == "ctr-0"
+                }
+                _ => assert false
+            }
+            assert s.exec_seq == 1u64
+            cleanup_state(move s)
+            std.sync.Channel.release<TerminalCommand>(move commands_ch)
+        }
+    }
+}
+
+fn vt_hex_digit(n: u64) -> str {
+    match n {
+        0u64 => "0"
+        1u64 => "1"
+        2u64 => "2"
+        3u64 => "3"
+        4u64 => "4"
+        5u64 => "5"
+        6u64 => "6"
+        7u64 => "7"
+        8u64 => "8"
+        9u64 => "9"
+        10u64 => "a"
+        11u64 => "b"
+        12u64 => "c"
+        13u64 => "d"
+        14u64 => "e"
+        15u64 => "f"
+        _ => "?"
+    }
+}
+
+fn vt_hex2(v: u8) -> str {
+    let n: u64 = v.to_u64()
+    "${vt_hex_digit(n / 16u64)}${vt_hex_digit(n % 16u64)}"
+}
+
+fn vt_color_hex(c: ui.Color) -> str {
+    let r: u8 = ui.linear_to_srgb_u8(c.r)
+    let g: u8 = ui.linear_to_srgb_u8(c.g)
+    let b: u8 = ui.linear_to_srgb_u8(c.b)
+    let af: f32 = if c.a < 0.0 { 0.0 } else if c.a > 1.0 { 1.0 } else { c.a }
+    let a: u8 = (af * 255.0 + 0.5).to_u8()
+    "#${vt_hex2(r)}${vt_hex2(g)}${vt_hex2(b)}${vt_hex2(a)}"
+}
+
+fn vt_color_opt(c: Option<ui.Color>) -> str {
+    match c {
+        .Some(col) => vt_color_hex(col)
+        .None => "-"
+    }
+}
+
+fn vt_hundredths(v: f32) -> i64 {
+    if !std.f32.is_finite(v) { return 0i64 }
+    std.f32.round(v * 100.0).to_i64()
+}
+
+fn vt_rect_text(r: ui.Rect) -> str {
+    "${std.text.show(vt_hundredths(r.x))},${std.text.show(vt_hundredths(r.y))},${std.text.show(vt_hundredths(r.w))},${std.text.show(vt_hundredths(r.h))}"
+}
+
+fn vt_kind_text(k: ui.engine.Kind) -> str {
+    match k {
+        ui.engine.Kind.Row { .. } => "Row"
+        ui.engine.Kind.Col { .. } => "Col"
+        ui.engine.Kind.Stack => "Stack"
+        ui.engine.Kind.Grid { .. } => "Grid"
+        ui.engine.Kind.Scroll => "Scroll"
+        ui.engine.Kind.List { .. } => "List"
+        ui.engine.Kind.Text => "Text"
+        ui.engine.Kind.Button => "Button"
+        ui.engine.Kind.Spacer => "Spacer"
+        ui.engine.Kind.Icon => "Icon"
+        ui.engine.Kind.Surface { .. } => "Surface"
+    }
+}
+
+fn vt_escape_text(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == 10u8 { out.push_str("\\n") }
+        else if b == 13u8 { out.push_str("\\r") }
+        else if b == 9u8 { out.push_str("\\t") }
+        else if b == 92u8 { out.push_str("\\\\") }
+        else { out.push_byte(b) }
+    }
+    out.to_str() ?? ""
+}
+
+fn vt_decl_label(d: ui.engine.Decl, i: u64) -> str {
+    let len: u64 = d.text_len[i].to_u64()
+    if len == 0u64 { return "" }
+    let at: u64 = d.text_at[i].to_u64()
+    let raw: str = std.bytes.to_str(d.bytes[at..(at + len)]) ?? ""
+    vt_escape_text(raw)
+}
+
+fn vt_scene_snapshot(w: ui.Scene<Msg>) -> str {
+    let lines: Vec<str> = Vec.new()
+    for i in 0..w.slab.v.decl.len() {
+        let st: ui.Style = w.slab.shown.style[i]
+        let line: str = "${vt_kind_text(w.slab.v.decl.kind[i])}\t${vt_rect_text(w.slab.shown.presented[i])}\tbg=${vt_color_opt(st.bg)}\tfg=${vt_color_opt(st.color)}\tborder=${vt_color_opt(st.border)}\t${vt_decl_label(w.slab.v.decl, i)}"
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
+}
+
+fn vt_visual_snapshot(name: str) -> str {
+    if name == "browse-dark" {
+        let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+        let w = vt_render(move s, ui.tokens.Theme.Dark)
+        return vt_scene_snapshot(w)
+    }
+    if name == "browse-light" {
+        let s = vt_state(vt_containers(3u64), ThemeMode.Light)
+        let w = vt_render(move s, ui.tokens.Theme.Light)
+        return vt_scene_snapshot(w)
+    }
+    if name == "row-menu-dark" {
+        let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+        s.overlay = Overlay.RowMenu { id: "cid-0" }
+        let w = vt_render(move s, ui.tokens.Theme.Dark)
+        return vt_scene_snapshot(w)
+    }
+    if name == "exec-dark" {
+        let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+        let ex: ExecSession = new_exec_session(1u64, "cid-0", "ctr-0")
+        ex.phase = ExecPhase.Active
+        ex.shell = "/bin/sh"
+        ex.privilege = "rootless Podman · root in container"
+        ex.privilege_warn = true
+        ex.status_text = "shell ready"
+        ex.show_mirror = true
+        let actions: Vec<ui.terminal.PaneAction> = Vec.new()
+        let output: Vec<u8> = std.bytes.of_str("$ echo hi\r\nhi\r\n")
+        feed_exec_output(mut ex, output.view_of(), 1_000_000u64, mut actions)
+        s.mode = Mode.Exec { session: ex }
+        let w = vt_render(move s, ui.tokens.Theme.Dark)
+        return vt_scene_snapshot(w)
+    }
+    if name == "palette-dark" {
+        let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+        s.overlay = Overlay.Palette { state: PaletteState {} }
+        let w = vt_render(move s, ui.tokens.Theme.Dark)
+        return vt_scene_snapshot(w)
+    }
+    if name == "chrome-dark" {
+        let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+        s.chrome_rect = Option.Some { value: ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 } }
+        let w = vt_render(move s, ui.tokens.Theme.Dark)
+        return vt_scene_snapshot(w)
+    }
+    assert false
+    ""
+}
+
+test "visual regression baselines match approved snapshots" {
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv } {
+        let update: bool = (std.sys.Env.var("BLOODPOD_UPDATE_VISUAL_BASELINE") ?? "") == "1"
+        let scene_names = ["browse-dark", "browse-light", "row-menu-dark", "exec-dark", "palette-dark", "chrome-dark"]
+        for name in scene_names {
+            let actual: str = vt_visual_snapshot(name)
+            let path: str = "docs/visual-baseline/${name}.tsv"
+            if update {
+                std.sys.Fs.make_dir_all("docs/visual-baseline")?
+                std.sys.write_text(path, actual)?
+            } else {
+                let expected: str = try {
+                    std.sys.Fs.read_text(path)?
+                } catch {
+                    std.sys.IoError { .. } => std.text.concat("missing baseline: ", path),
+                    std.Malformed { .. } => std.text.concat("unreadable baseline: ", path),
+                }
+                if actual != expected {
+                    assert false
+                }
+            }
+        }
+    }
+}
+
+test "palette commands cover every container action and globals with case-insensitive filtering" {
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    let commands = palette_commands(s)
+    assert commands.len() == 29u64
+    let has_label = for c in commands { if c.label == "Refresh" { break true } } else { false }
+    assert has_label
+    let has_images = for c in commands { if c.label == "Go to Images" { break true } } else { false }
+    assert has_images
+    let has_theme = for c in commands { if c.label == "Toggle theme" { break true } } else { false }
+    assert has_theme
+    let has_motion = for c in commands { if c.label == "Toggle reduced motion" { break true } } else { false }
+    assert has_motion
+    let core = ["Details", "Logs", "Inspect", "Metrics", "Remove"]
+    for i in 0..3u64 {
+        let name = "ctr-${i}"
+        for action in core {
+            assert vt_has_cmd(commands, "${action} ${name}")
+        }
+    }
+    assert vt_has_cmd(commands, "Exec ctr-0")
+    assert vt_has_cmd(commands, "Stop ctr-0")
+    assert vt_has_cmd(commands, "Restart ctr-0")
+    assert !vt_has_cmd(commands, "Start ctr-0")
+    assert !vt_has_cmd(commands, "Exec ctr-1")
+    assert !vt_has_cmd(commands, "Stop ctr-1")
+    assert vt_has_cmd(commands, "Start ctr-1")
+    assert vt_has_cmd(commands, "Restart ctr-1")
+    assert !vt_has_cmd(commands, "Exec ctr-2")
+    assert !vt_has_cmd(commands, "Stop ctr-2")
+    assert !vt_has_cmd(commands, "Restart ctr-2")
+    assert vt_has_cmd(commands, "Start ctr-2")
+    assert palette_match("Start web-app", "START")
+    assert palette_match("Start web-app", "web")
+    assert palette_match("Start web-app", "  Web-App  ")
+    assert !palette_match("Start web-app", "stop")
+    assert palette_match("Anything", "")
+    let filtered = palette_filter_indices(commands, "WEB")
+    assert filtered.len() == 0u64
+    let filtered_metrics = palette_filter_indices(commands, "METRICS")
+    assert filtered_metrics.len() == 3u64
+    assert palette_move_selected(0u64, 3u64, 1i64) == 1u64
+    assert palette_move_selected(2u64, 3u64, 1i64) == 0u64
+    assert palette_move_selected(0u64, 3u64, -1i64) == 2u64
+    assert palette_move_selected(5u64, 0u64, 1i64) == 0u64
+    cleanup_state(move s)
+}
+
+fn vt_has_text(w: ui.Scene<Msg>, needle: str) -> bool {
+    for i in 0..w.slab.v.decl.len() {
+        if vt_decl_label(w.slab.v.decl, i).contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+test "machine starting empty state disables action and shows busy copy" {
+    let s = AppState {}
+    s.state = UiState.Error { msg: "Podman isn't running" }
+    s.machine = MachinePhase.Starting
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Starting Podman machine…")
+    assert vt_has_text(w, "Waiting for Podman to become available.")
+    assert vt_has_text(w, "Starting…")
+    assert vt_count_buttons(w, empty_id) == 0u64
+    assert vt_has_text(w, "starting")
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "machine failure empty state shows the real message and retry" {
+    let msg = "Error: unable to start \"podman-machine-default\": already running"
+    let s = AppState {}
+    s.state = UiState.Error { msg: "Podman isn't running" }
+    s.machine = MachinePhase.Failed { msg: msg.clone() }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Couldn't start Podman machine")
+    assert vt_has_text(w, msg)
+    assert vt_has_text(w, "Retry")
+    assert vt_count_buttons(w, empty_id) == 1u64
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let long_state = AppState {}
+    long_state.state = UiState.Error { msg: "Podman isn't running" }
+    long_state.machine = MachinePhase.Failed { msg: podman_missing_binary_message() }
+    let wl = vt_render(move long_state, ui.tokens.Theme.Dark)
+    assert vt_has_text(wl, podman_missing_binary_message())
+    assert vt_has_text(wl, "Retry")
+    assert vt_count_buttons(wl, empty_id) == 1u64
+    assert vt_low_contrast(wl, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "idle error empty state keeps start Podman machine copy" {
+    let s = AppState {}
+    s.state = UiState.Error { msg: "Podman isn't running" }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Podman isn't running")
+    assert vt_has_text(w, "The Podman machine is stopped, so there are no containers to show.")
+    assert vt_has_text(w, "Start Podman machine")
+    assert vt_count_buttons(w, empty_id) == 1u64
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "sample starting empty state disables action and shows busy copy" {
+    let s = AppState {}
+    let containers: Vec<Container> = Vec.new()
+    s.state = UiState.Running { containers }
+    s.sample = SamplePhase.Starting
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Running sample container…")
+    assert vt_has_text(w, "Pulling the sample image and starting the container.")
+    assert vt_has_text(w, "Starting…")
+    assert !vt_has_text(w, "Run sample container")
+    assert vt_count_buttons(w, empty_id) == 0u64
+    assert vt_has_text(w, "starting")
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+test "sample failure empty state shows real message and retry" {
+    let msg = "Error: pulling image: connection refused"
+    let s = AppState {}
+    let containers: Vec<Container> = Vec.new()
+    s.state = UiState.Running { containers }
+    s.sample = SamplePhase.Failed { msg: msg.clone() }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let empty_id = vt_main().child("containers_view").child("empty_state")
+    assert vt_has_text(w, "Couldn't run sample container")
+    assert vt_has_text(w, msg)
+    assert vt_has_text(w, "Retry")
+    assert vt_count_buttons(w, empty_id) == 1u64
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let long_state = AppState {}
+    let long_containers: Vec<Container> = Vec.new()
+    long_state.state = UiState.Running { containers: long_containers }
+    long_state.sample = SamplePhase.Failed { msg: podman_missing_binary_message() }
+    let wl = vt_render(move long_state, ui.tokens.Theme.Dark)
+    assert vt_has_text(wl, podman_missing_binary_message())
+    assert vt_has_text(wl, "Retry")
+    assert vt_count_buttons(wl, empty_id) == 1u64
+    assert vt_low_contrast(wl, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+}
+
+fn vt_machine_poll_once(app: vt_E2EApp) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        let cmds = ui.Cmds.new<Msg>()
+        let sink = move cmds
+        on(mut s, Msg.MachinePoll, mut sink)
+    })
+}
+
+fn vt_machine_poll_once_test_process(app: vt_E2EApp) needs { std.sys.Host, std.sys.Clock, TraySys } {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        provide { std.sys.Process.Test } {
+            let cmds = ui.Cmds.new<Msg>()
+            let sink = move cmds
+            on(mut s, Msg.MachinePoll, mut sink)
+        }
+    })
+}
+
+fn vt_machine_active(app: vt_E2EApp) -> bool {
+    std.sync.Mutex.with(app.app, |mut s: AppState| s.machine is MachinePhase.Starting)
+}
+
+test "e2e slow machine start shows busy state then reaches running" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-slow")?
+            let started = std.path.join(td.path(), "started")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  if [ -f '${started}' ]; then\n    printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":true,\"Starting\":false}]'\n  else\n    printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":false}]'\n  fi\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  sleep 0.2\n  : > '${started}'\n  exit 0\nfi\nif [ \"$$1\" = \"info\" ]; then\n  if [ -f '${started}' ]; then exit 0; fi\n  echo 'Cannot connect to Podman' >&2\n  exit 125\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                assert w.slab.shown.find(action_id) is .Some(_)
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                let sh1 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh1, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(w, "Starting Podman machine…")
+                assert vt_has_text(w, "Waiting for Podman to become available.")
+                assert vt_count_buttons(w, vt_main().child("containers_view").child("empty_state")) == 0u64
+                let attempts: u64 = 0u64
+                while attempts < 300u64 {
+                    if !vt_machine_active(app) {
+                        break
+                    }
+                    vt_machine_poll_once_test_process(app)
+                    std.sys.Clock.sleep(std.time.millis(10i64))
+                    attempts += 1u64
+                }
+                assert !vt_machine_active(app)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            assert s.state is UiState.Running { .. }
+            assert s.machine is MachinePhase.Idle
+            let final_w = vt_render(move s, ui.tokens.Theme.Dark)
+            assert vt_has_text(final_w, "No containers yet")
+            assert vt_has_text(final_w, "running")
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+fn vt_wait_machine_done(app: vt_E2EApp) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    let attempts: u64 = 0u64
+    while attempts < 300u64 {
+        if !vt_machine_active(app) {
+            break
+        }
+        vt_machine_poll_once(app)
+        std.sys.Clock.sleep(std.time.millis(10i64))
+        attempts += 1u64
+    }
+    assert !vt_machine_active(app)
+}
+
+fn vt_machine_failed_message(app: vt_E2EApp) -> str {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        match s.machine {
+            MachinePhase.Failed { msg } => msg.clone()
+            _ => ""
+        }
+    })
+}
+
+test "e2e machine start failure shows stderr verbatim and retry restarts" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-fail")?
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":false}]'\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  echo 'Error: unable to start \"podman-machine-default\": already running' >&2\n  exit 125\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let want = "Error: unable to start \"podman-machine-default\": already running"
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_machine_done(app)
+                assert vt_machine_failed_message(app) == want
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "Couldn't start Podman machine")
+                assert vt_has_text(wf, want)
+                assert vt_has_text(wf, "Retry")
+                let retry_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                wf.input_with(mut app, ui.Input.Activate { id: retry_id }, vt_e2e_draw, vt_e2e_on)
+                assert vt_machine_active(app)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+test "e2e machine start with no machine asks for podman machine init" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-none")?
+            let marker = std.path.join(td.path(), "start-called")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  printf '%s' '[]'\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  : > '${marker}'\n  exit 0\nfi\nif [ \"$$1\" = \"info\" ]; then\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_machine_done(app)
+                let msg = vt_machine_failed_message(app)
+                assert msg.contains("podman machine init")
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "podman machine init")
+                assert vt_has_text(wf, "Retry")
+                assert !(std.sys.Fs.exists(marker) ?? true)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+test "e2e machine start missing binary reports not installed or PATH" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-missing")?
+            let missing = std.path.join(td.path(), "missing-podman")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, [missing.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_machine_done(app)
+                let msg = vt_machine_failed_message(app)
+                assert msg.contains("not installed") || msg.contains("PATH")
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "not installed") || vt_has_text(wf, "PATH")
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+test "machine worker cancels an in-flight start promptly" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-machine-cancel")?
+            let started = std.path.join(td.path(), "started")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"list\" ]; then\n  printf '%s' '[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":false}]'\n  exit 0\nfi\nif [ \"$$1\" = \"machine\" ] && [ \"$$2\" = \"start\" ]; then\n  : > '${started}'\n  sleep 5\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<MachineCommand>(16u64)
+            let events_ch = std.sync.Channel.new<MachineEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Error { msg: "Podman isn't running" }
+                machine_commands: Option.Some(commands_ch.sink())
+                machine_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    machine_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let cmds = ui.Cmds.new<Msg>()
+                let sink = move cmds
+                let _ = vt_e2e_on(mut app, Msg.StartMachine, move sink)
+                let attempts: u64 = 0u64
+                while attempts < 200u64 {
+                    if std.sys.Fs.exists(started) ?? false {
+                        break
+                    }
+                    std.sys.Clock.sleep(std.time.millis(10i64))
+                    attempts += 1u64
+                }
+                assert std.sys.Fs.exists(started) ?? false
+                let before: u64 = std.sys.Clock.now()
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+                let elapsed: u64 = std.sys.Clock.now() - before
+                assert elapsed < 3_000_000_000u64
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<MachineCommand>(move commands_ch)
+            std.sync.Sink.release<MachineEvent>(move events_sink)
+        }
+    }
+}
+
+fn vt_read_log(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? "unreadable"
+}
+
+fn vt_sample_poll_once_test_process(app: vt_E2EApp) needs { std.sys.Host, std.sys.Clock, TraySys } {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        provide { std.sys.Process.Test } {
+            let cmds = ui.Cmds.new<Msg>()
+            let sink = move cmds
+            on(mut s, Msg.SamplePoll, mut sink)
+        }
+    })
+}
+
+fn vt_sample_active(app: vt_E2EApp) -> bool {
+    std.sync.Mutex.with(app.app, |mut s: AppState| s.sample is SamplePhase.Starting)
+}
+
+fn vt_wait_sample_done(app: vt_E2EApp) needs { std.sys.Host, std.sys.Clock, TraySys } {
+    let attempts: u64 = 0u64
+    while attempts < 300u64 {
+        if !vt_sample_active(app) {
+            break
+        }
+        vt_sample_poll_once_test_process(app)
+        std.sys.Clock.sleep(std.time.millis(10i64))
+        attempts += 1u64
+    }
+    assert !vt_sample_active(app)
+}
+
+fn vt_sample_failed_message(app: vt_E2EApp) -> str {
+    std.sync.Mutex.with(app.app, |mut s: AppState| {
+        match s.sample {
+            SamplePhase.Failed { msg } => msg.clone()
+            _ => ""
+        }
+    })
+}
+
+test "e2e sample success shows busy state then reaches idle sample" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-sample-success")?
+            let log = std.path.join(td.path(), "podman.log")
+            let created = std.path.join(td.path(), "created")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\necho \"$$*\" >> '${log}'\nif [ \"$$1\" = \"ps\" ]; then\n  printf '%s' '[]'\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  sleep 0.2\n  : > '${created}'\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<SampleCommand>(16u64)
+            let events_ch = std.sync.Channel.new<SampleEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                theme_mode: ThemeMode.Dark
+                section_loaded: true
+                sample_commands: Option.Some(commands_ch.sink())
+                sample_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    sample_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                assert w.slab.shown.find(action_id) is .Some(_)
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                let sh1 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh1, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(w, "Running sample container…")
+                assert vt_has_text(w, "Pulling the sample image and starting the container.")
+                assert vt_count_buttons(w, vt_main().child("containers_view").child("empty_state")) == 0u64
+                vt_wait_sample_done(app)
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "No containers yet")
+                assert vt_has_text(wf, "running")
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let log_text: str = vt_read_log(log)
+            assert log_text.contains("ps -a --filter label=io.bloodpod.sample=true --format json")
+            assert log_text.contains("run -d --name bloodpod-demo --label io.bloodpod.sample=true --pull=missing docker.io/library/alpine:latest sleep infinity")
+            assert (std.sys.Fs.exists(created) ?? false)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            assert s.sample is SamplePhase.Idle
+            assert s.state is UiState.Running { .. }
+            cleanup_state(move s)
+            std.sync.Channel.release<SampleCommand>(move commands_ch)
+            std.sync.Sink.release<SampleEvent>(move events_sink)
+        }
+    }
+}
+
+test "e2e sample existing stopped container starts without creating" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-sample-existing")?
+            let log = std.path.join(td.path(), "podman.log")
+            let started = std.path.join(td.path(), "started")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\necho \"$$*\" >> '${log}'\nif [ \"$$1\" = \"ps\" ]; then\n  printf '%s' '[{\"Id\":\"existing456\",\"Names\":[\"bloodpod-demo\"],\"Image\":\"docker.io/library/alpine:latest\",\"State\":\"exited\",\"Status\":\"Exited\",\"Ports\":null}]'\n  exit 0\nfi\nif [ \"$$1\" = \"start\" ]; then\n  : > '${started}'\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<SampleCommand>(16u64)
+            let events_ch = std.sync.Channel.new<SampleEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                theme_mode: ThemeMode.Dark
+                section_loaded: true
+                sample_commands: Option.Some(commands_ch.sink())
+                sample_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    sample_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_sample_done(app)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let log_text: str = vt_read_log(log)
+            assert log_text.contains("ps -a --filter label=io.bloodpod.sample=true --format json")
+            assert log_text.contains("start existing456")
+            assert !log_text.contains("run -d")
+            assert (std.sys.Fs.exists(started) ?? false)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            assert s.sample is SamplePhase.Idle
+            assert s.state is UiState.Running { .. }
+            cleanup_state(move s)
+            std.sync.Channel.release<SampleCommand>(move commands_ch)
+            std.sync.Sink.release<SampleEvent>(move events_sink)
+        }
+    }
+}
+
+test "e2e sample name conflict explains and protects user container" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-sample-conflict")?
+            let log = std.path.join(td.path(), "podman.log")
+            let ran = std.path.join(td.path(), "ran")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\necho \"$$*\" >> '${log}'\nif [ \"$$1\" = \"ps\" ]; then\n  if [ -f '${ran}' ]; then\n    printf '%s' '[{\"Id\":\"race123\",\"Names\":[\"bloodpod-demo\"],\"Image\":\"docker.io/library/alpine:latest\",\"State\":\"created\",\"Status\":\"Created\",\"Ports\":null}]'\n  else\n    printf '%s' '[]'\n  fi\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  : > '${ran}'\n  echo 'Error: creating container storage: the container name \"bloodpod-demo\" is already in use by user-container' >&2\n  exit 125\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<SampleCommand>(16u64)
+            let events_ch = std.sync.Channel.new<SampleEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                theme_mode: ThemeMode.Dark
+                section_loaded: true
+                sample_commands: Option.Some(commands_ch.sink())
+                sample_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    sample_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_sample_done(app)
+                let msg = vt_sample_failed_message(app)
+                assert msg.contains("bloodpod-demo")
+                assert msg.contains("not managed by bloodpod")
+                assert msg.contains("Rename or remove")
+                assert msg.contains("try again")
+                assert !msg.contains("Cleanup failed")
+                let log_text: str = vt_read_log(log)
+                assert !log_text.contains("rm -f")
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "Couldn't run sample container")
+                assert vt_has_text(wf, msg)
+                assert vt_has_text(wf, "Retry")
+                let retry_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                wf.input_with(mut app, ui.Input.Activate { id: retry_id }, vt_e2e_draw, vt_e2e_on)
+                assert vt_sample_active(app)
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<SampleCommand>(move commands_ch)
+            std.sync.Sink.release<SampleEvent>(move events_sink)
+        }
+    }
+}
+
+test "e2e sample partial create failure removes only labeled container" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-sample-cleanup")?
+            let log = std.path.join(td.path(), "podman.log")
+            let partial = std.path.join(td.path(), "partial")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\necho \"$$*\" >> '${log}'\nif [ \"$$1\" = \"ps\" ]; then\n  if [ -f '${partial}' ]; then\n    printf '%s' '[{\"Id\":\"partial789\",\"Names\":[\"bloodpod-demo\"],\"Image\":\"docker.io/library/alpine:latest\",\"State\":\"created\",\"Status\":\"Created\",\"Ports\":null}]'\n  else\n    printf '%s' '[]'\n  fi\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  : > '${partial}'\n  echo 'Error: pulling image: connection refused' >&2\n  exit 125\nfi\nif [ \"$$1\" = \"rm\" ]; then\n  if [ \"$$2\" = \"-f\" ] && [ \"$$3\" = \"partial789\" ]; then\n    rm -f '${partial}'\n    exit 0\n  fi\n  exit 1\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let want = "Error: pulling image: connection refused"
+            let commands_ch = std.sync.Channel.new<SampleCommand>(16u64)
+            let events_ch = std.sync.Channel.new<SampleEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                theme_mode: ThemeMode.Dark
+                section_loaded: true
+                sample_commands: Option.Some(commands_ch.sink())
+                sample_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    sample_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                vt_wait_sample_done(app)
+                assert vt_sample_failed_message(app) == want
+                let log_text: str = vt_read_log(log)
+                assert log_text.contains("rm -f partial789")
+                assert !(std.sys.Fs.exists(partial) ?? true)
+                let wf = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+                wf.prefer(.Instant)
+                let shf = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = wf.step_with(app, mut shf, ui.OutlineText {}, vt_e2e_draw)
+                assert vt_has_text(wf, "Couldn't run sample container")
+                assert vt_has_text(wf, want)
+                assert vt_has_text(wf, "Retry")
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            cleanup_state(move s)
+            std.sync.Channel.release<SampleCommand>(move commands_ch)
+            std.sync.Sink.release<SampleEvent>(move events_sink)
+        }
+    }
+}
+
+test "sample worker cancels a slow run promptly without an event" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-sample-cancel")?
+            let started = std.path.join(td.path(), "started")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"ps\" ]; then\n  printf '%s' '[]'\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  : > '${started}'\n  sleep 5\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<SampleCommand>(16u64)
+            let events_ch = std.sync.Channel.new<SampleEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                theme_mode: ThemeMode.Dark
+                section_loaded: true
+                sample_commands: Option.Some(commands_ch.sink())
+                sample_events: Option.Some(events_ch)
+            }
+            let app_mutex = std.sync.Mutex.new<AppState>(move s)
+            let app = vt_E2EApp { app: app_mutex }
+            let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+            w.prefer(.Instant)
+            let cancel = std.tasks.CancelSource.new()
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    sample_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let sh0 = ui.Window.headless(ui.tokens.Theme.Dark)
+                let _ = w.step_with(app, mut sh0, ui.OutlineText {}, vt_e2e_draw)
+                let action_id = vt_main().child("containers_view").child("empty_state").child("empty_action")
+                w.input_with(mut app, ui.Input.Activate { id: action_id }, vt_e2e_draw, vt_e2e_on)
+                let attempts: u64 = 0u64
+                while attempts < 200u64 {
+                    if std.sys.Fs.exists(started) ?? false {
+                        break
+                    }
+                    std.sys.Clock.sleep(std.time.millis(10i64))
+                    attempts += 1u64
+                }
+                assert std.sys.Fs.exists(started) ?? false
+                let before: u64 = std.sys.Clock.now()
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+                let elapsed: u64 = std.sys.Clock.now() - before
+                assert elapsed < 3_000_000_000u64
+            }
+            std.tasks.CancelSource.close(move cancel)
+            let s = std.sync.Mutex.into_inner<AppState>(move app_mutex)
+            assert s.sample is SamplePhase.Starting
+            let saw_event = false
+            if s.sample_events is .Some(ch) {
+                let recv_res = ch.try_recv()
+                match move recv_res {
+                    .Ok(_) => { saw_event = true }
+                    .Err(_) => {}
+                }
+            }
+            assert !saw_event
+            cleanup_state(move s)
+            std.sync.Channel.release<SampleCommand>(move commands_ch)
+            std.sync.Sink.release<SampleEvent>(move events_sink)
+        }
+    }
+}

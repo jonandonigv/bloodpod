@@ -1,5 +1,29 @@
 namespace app
 
+test "chrome_insets converts host content rect into edge padding and clamps malformed input" {
+    let mac = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 } })
+    assert mac.left == 0.0 && mac.top == 32.0 && mac.right == 0.0 && mac.bottom == 0.0
+
+    let edges = chrome_insets(800.0, 600.0, Option.Some { value: ChromeRect { x: 12.0, y: 34.0, w: 760.0, h: 540.0 } })
+    assert edges.left == 12.0 && edges.top == 34.0 && edges.right == 28.0 && edges.bottom == 26.0
+    assert edges.to_insets() == ui.Insets { left: 12.0, top: 34.0, right: 28.0, bottom: 26.0 }
+
+    let full = chrome_insets(1920.0, 1080.0, Option.Some { value: ChromeRect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 } })
+    assert full == ChromeInsets {}
+    assert chrome_insets(760.0, 520.0, Option.None) == ChromeInsets {}
+    assert chrome_insets(0.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 } }) == ChromeInsets {}
+
+    let clamped = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: -10.0, y: 40.0, w: 900.0, h: 600.0 } })
+    assert clamped.left == 0.0 && clamped.top == 40.0 && clamped.right == 0.0 && clamped.bottom == 0.0
+
+    let tiny = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 520.0, w: 1.0, h: 1.0 } })
+    assert tiny == ChromeInsets {}
+    let bad = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: std.f32.NAN, y: 32.0, w: 760.0, h: 488.0 } })
+    assert bad == ChromeInsets {}
+    let huge = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 0.0, w: std.f32.INFINITY, h: std.f32.INFINITY } })
+    assert huge == ChromeInsets {}
+}
+
 test "ports_label empty" {
     let ports: Vec<Port> = Vec.new()
     assert ports_label(ports) == ""
@@ -261,4 +285,164 @@ test "podman ps JSON with null or published Ports parses into real container row
     assert ports_label(cs[1u64].Ports) == "18080->80/tcp"
     let status = tray_status_of(cs)
     assert status == TrayStatus.Online { running: 1u64, total: 2u64 }
+}
+
+test "podman machine JSON parses and selects the default machine" {
+    let empty_raw = "[]"
+    let empty = try { parse_machines(empty_raw)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert empty.len() == 0u64
+    assert decide_machine(empty.view_of()) == MachineDecision.NoMachine
+
+    let raw = "[{\"Name\":\"other\",\"Default\":false,\"Running\":false,\"Starting\":false,\"Extra\":\"ignored\"},{\"Name\":\"default-one\",\"Default\":true,\"Running\":false,\"Starting\":false}]"
+    let machines = try { parse_machines(raw)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert machines.len() == 2u64
+    assert machines[0u64].Name == "other"
+    assert machines[1u64].Default
+    assert decide_machine(machines.view_of()) == MachineDecision.Start { name: "default-one" }
+
+    let fallback = "[{\"Name\":\"first\",\"Default\":false,\"Running\":false,\"Starting\":false},{\"Name\":\"second\",\"Default\":false,\"Running\":false,\"Starting\":false}]"
+    let fallback_machines = try { parse_machines(fallback)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert decide_machine(fallback_machines.view_of()) == MachineDecision.Start { name: "first" }
+}
+
+test "podman machine decision distinguishes running starting and stopped" {
+    let running = "[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":true,\"Starting\":false}]"
+    let running_machines = try { parse_machines(running)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert decide_machine(running_machines.view_of()) == MachineDecision.AlreadyRunning { name: "podman-machine-default" }
+
+    let starting = "[{\"Name\":\"podman-machine-default\",\"Default\":true,\"Running\":false,\"Starting\":true}]"
+    let starting_machines = try { parse_machines(starting)? } catch { std.json.Bad { .. } => Vec.new<PodmanMachine>() }
+    assert decide_machine(starting_machines.view_of()) == MachineDecision.AlreadyStarting { name: "podman-machine-default" }
+}
+
+test "podman failure detail prefers stderr then last stdout line then exit status" {
+    let with_stderr = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: "ignored"
+        stderr: "  Error: VM does not exist  \n"
+    }
+    assert podman_failure_detail(with_stderr) == "Error: VM does not exist"
+
+    let with_stdout = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: "first line\nlast useful line\n\n"
+        stderr: "   "
+    }
+    assert podman_failure_detail(with_stdout) == "last useful line"
+
+    let bare = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: ""
+        stderr: ""
+    }
+    assert podman_failure_detail(bare) == "exited with status 125"
+}
+
+test "podman machine platform explanation only allows macOS" {
+    assert machine_platform_message(OS_TAG_MACOS) is .None
+    let linux_msg = machine_platform_message(0u8)
+    match linux_msg {
+        .Some(msg) => assert msg.contains("macOS")
+        .None => assert false
+    }
+}
+
+test "podman process errors distinguish missing binary from other failures" {
+    assert podman_process_error_message(std.sys.IoError { kind: std.sys.IoKind.NotFound, path: "podman" }) == podman_missing_binary_message()
+    assert podman_missing_binary_message().contains("not installed")
+    assert podman_missing_binary_message().contains("PATH")
+    let denied = podman_process_error_message(std.sys.IoError { kind: std.sys.IoKind.Denied, path: "/opt/podman" })
+    assert denied.contains("Could not run Podman")
+}
+
+test "sample args pin name label image pull policy command and list filter" {
+    let list = sample_list_args()
+    assert list.len() == 6u64
+    assert list[0u64] == "ps"
+    assert list[1u64] == "-a"
+    assert list[2u64] == "--filter"
+    assert list[3u64] == "label=io.bloodpod.sample=true"
+    assert list[4u64] == "--format"
+    assert list[5u64] == "json"
+
+    let create = sample_create_args()
+    assert create.len() == 10u64
+    assert create[0u64] == "run"
+    assert create[1u64] == "-d"
+    assert create[2u64] == "--name"
+    assert create[3u64] == "bloodpod-demo"
+    assert create[4u64] == "--label"
+    assert create[5u64] == "io.bloodpod.sample=true"
+    assert create[6u64] == "--pull=missing"
+    assert create[7u64] == "docker.io/library/alpine:latest"
+    assert create[8u64] == "sleep"
+    assert create[9u64] == "infinity"
+    let has_replace: bool = false
+    for a in create {
+        if a == "--replace" {
+            has_replace = true
+        }
+    }
+    assert !has_replace
+
+    let start = sample_start_args("sample-id")
+    assert start.len() == 2u64
+    assert start[0u64] == "start"
+    assert start[1u64] == "sample-id"
+
+    let remove = sample_remove_args("sample-id")
+    assert remove.len() == 3u64
+    assert remove[0u64] == "rm"
+    assert remove[1u64] == "-f"
+    assert remove[2u64] == "sample-id"
+}
+
+fn test_sample_container(id: str, state: str) -> PodmanContainer {
+    PodmanContainer {
+        Id: id.clone()
+        Names: Vec.new<str>()
+        Image: "docker.io/library/alpine:latest"
+        State: state.clone()
+        Status: ""
+        Ports: Option.None
+    }
+}
+
+test "sample decision creates starts existing or recognizes running" {
+    let empty: Vec<PodmanContainer> = Vec.new()
+    assert decide_sample(empty.view_of()) == SampleDecision.Create
+
+    let stopped: Vec<PodmanContainer> = Vec.new()
+    stopped.push(test_sample_container("stopped-1", "exited"))
+    assert decide_sample(stopped.view_of()) == SampleDecision.StartExisting { id: "stopped-1" }
+
+    let running: Vec<PodmanContainer> = Vec.new()
+    running.push(test_sample_container("running-1", "running"))
+    assert decide_sample(running.view_of()) == SampleDecision.AlreadyRunning { id: "running-1" }
+
+    let mixed: Vec<PodmanContainer> = Vec.new()
+    mixed.push(test_sample_container("stopped-first", "exited"))
+    mixed.push(test_sample_container("running-second", "running"))
+    mixed.push(test_sample_container("running-third", "running"))
+    assert decide_sample(mixed.view_of()) == SampleDecision.AlreadyRunning { id: "running-second" }
+}
+
+test "sample create failure maps name conflict and passes through real stderr" {
+    let conflict = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: ""
+        stderr: "Error: creating container storage: the container name \"bloodpod-demo\" is already in use by abc123\n"
+    }
+    let mapped = sample_create_failure_message(conflict)
+    assert mapped.contains("bloodpod-demo")
+    assert mapped.contains("not managed by bloodpod")
+    assert mapped.contains("Rename or remove")
+    assert mapped.contains("try again")
+
+    let other = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: ""
+        stderr: "Error: pulling image: connection refused\n"
+    }
+    assert sample_create_failure_message(other) == "Error: pulling image: connection refused"
 }

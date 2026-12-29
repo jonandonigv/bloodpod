@@ -3,6 +3,34 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.5] - 2026-12-29
+
+### Added
+- Hierarchy-first desktop UI overhaul: semantic design tokens (`tokens.blood`) for dark and light themes, three type sizes, radii, 4/8/12/16/24 spacing, ~150 ms motion, reduced-motion snapping, and WCAG AA text contrast.
+- Sidebar navigation for Containers, Images, Pods, Volumes, and Networks with selected/hover/pressed/focus states; sidebar footer theme and reduced-motion toggles plus a Commands (Cmd-K) trigger.
+- Containers toolbar grouping Refresh, the auto-refresh indicator, filter, state facet, sort key, sort direction, and Clear.
+- Progressive-disclosure container rows: compact summary, one contextual Start/Stop action, a visible Exec action for running containers, and an overflow row menu with Details, Logs, Inspect, Metrics, Exec, Restart, and Danger Remove.
+- Tabbed inspector for Details, Logs, Inspect, and Metrics; Exec remains a terminal view owned by `Mode`.
+- Cmd-K / Ctrl-K command palette covering every container action, Refresh, every sidebar section, theme toggle, and reduced-motion toggle, with case-insensitive filtering and arrow/enter/escape navigation.
+- Optimistic Start/Stop/Restart/Remove with pending row feedback and confirmation dialog for Remove.
+- Headless visual regression suite in `view_tests.blood` covering layout, contrast, overlays, empty states, palette routing, optimistic/refresh helpers, and token invariants.
+- Committed headless visual baselines for browse (dark/light, plus a native-chrome inset scene), row menu, Exec, and palette in `docs/visual-baseline/`, compared exactly by tests and refreshable via `scripts/update-visual-baseline.sh`.
+- Host-provided window chrome geometry (`chrome.blood`, `chrome_mac.m`, `chrome_linux.c`) converted into edge insets so the shell and overlays stay clear of macOS traffic lights/titlebar/notch while fullscreen reflows to zero inset.
+- End-to-end headless Exec regression test covering running row context, More -> Exec, terminal input routing, and the restored visible Exec action.
+- `scripts/verify.sh` for a short local check/lint/test/build summary.
+
+### Fixed
+- "Run sample container" now creates or starts one labeled `bloodpod-demo` container from the empty state, with pending and retryable error states, partial-container cleanup, and cancellation on quit.
+- "Start Podman machine" now actually starts the stopped Podman machine through a cancellable background worker, with busy and retry states plus explicit guidance for no machine, missing Podman, and non-macOS hosts.
+- Restored a visible Exec row action for running containers after the overhaul moved the embedded terminal behind the overflow menu. The overflow menu and Cmd-K palette remain available.
+- Window controls no longer overlap the sidebar brand row or top-right header badges: the root shell applies host-reported chrome insets, overlays stay inside the safe area, and the reserved strip remains draggable with native control clicks intact. Fullscreen and minimum-size layouts reflow without changing the rest of the UI.
+
+### Changed
+- Replaced independent selection, view-mode, confirmation, and exec state fields with the single `Mode`, `Overlay`, and `pending` fields in `AppState`.
+- Refresh now preserves filter, section, overlay, inspector tab, and exec session, using a `refreshing` flag instead of blanking the list on periodic refreshes.
+- Window theme and motion preference update live from `AppState` each UI loop.
+- Package version bumped to 0.2.5; README status, `docs/research/features.md`, and `docs/release-0.2.5.md` updated.
+
 ## [0.2.4] - 2026-12-28
 
 ### Added

@@ -1,310 +1,838 @@
 namespace app
 
-fn draw_exec_panel(ex: ExecSession, mut v: ui.View<Msg>) {
-    let t = ui.kit.kit_theme(THEME)
-    ui.kit.card_toned(mut v, "terminal_panel", .Elevated, THEME) { mut v =>
-        v.row("terminal_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-            let cname: str = if ex.container_name.is_empty() { ex.container_id.clone() } else { ex.container_name.clone() }
-            v.label("Exec: ${cname}")
-            let phase_label: str = match ex.phase {
-                ExecPhase.Starting => "starting"
-                ExecPhase.Active => "active"
-                ExecPhase.Exiting => "exiting"
-                ExecPhase.Exited => "exited"
-                ExecPhase.Failed => "failed"
+const SIDEBAR_W: f32 = 152.0
+const ROW_H: f32 = 32.0
+const NAV_H: f32 = 28.0
+const BUTTON_SM_H: f32 = 24.0
+const BUTTON_MD_H: f32 = 28.0
+
+@derive(Copy)
+struct ButtonSpec {
+    kind: ui.kit.ButtonKind = ui.kit.ButtonKind.Secondary
+    small: bool = true
+    fill: bool = false
+    disabled: bool = false
+    align: ui.TextAlign = ui.TextAlign.Center
+}
+
+fn button_bg(t: DesignTokens, kind: ui.kit.ButtonKind) -> ui.Color {
+    match kind {
+        ui.kit.ButtonKind.Primary => t.accent
+        ui.kit.ButtonKind.Secondary => t.surface
+        ui.kit.ButtonKind.Ghost => ui.Color.clear()
+        ui.kit.ButtonKind.Danger => t.danger_bg
+    }
+}
+
+fn button_fg(t: DesignTokens, kind: ui.kit.ButtonKind) -> ui.Color {
+    match kind {
+        ui.kit.ButtonKind.Primary => t.accent_text
+        ui.kit.ButtonKind.Secondary => t.text
+        ui.kit.ButtonKind.Ghost => t.text
+        ui.kit.ButtonKind.Danger => t.danger_text
+    }
+}
+
+fn button_border(t: DesignTokens, kind: ui.kit.ButtonKind) -> (ui.Color, f32) {
+    match kind {
+        ui.kit.ButtonKind.Primary => (t.accent, 0.0)
+        ui.kit.ButtonKind.Secondary => (t.border, 1.0)
+        ui.kit.ButtonKind.Ghost => (t.border, 0.0)
+        ui.kit.ButtonKind.Danger => (t.danger_text, 1.0)
+    }
+}
+
+fn button_hover(t: DesignTokens, kind: ui.kit.ButtonKind) -> ui.Color {
+    match kind {
+        ui.kit.ButtonKind.Primary => ui.Color.over_srgb(t.accent, ui.Color.from_rgb(0x000000u32, 1.0), 0.12)
+        ui.kit.ButtonKind.Secondary => t.surface_hover
+        ui.kit.ButtonKind.Ghost => t.surface_hover
+        ui.kit.ButtonKind.Danger => ui.Color.over_srgb(t.danger_bg, t.danger_text, 0.10)
+    }
+}
+
+fn button_pressed(t: DesignTokens, kind: ui.kit.ButtonKind) -> ui.Color {
+    match kind {
+        ui.kit.ButtonKind.Primary => ui.Color.over_srgb(t.accent, ui.Color.from_rgb(0x000000u32, 1.0), 0.22)
+        ui.kit.ButtonKind.Secondary => t.surface_pressed
+        ui.kit.ButtonKind.Ghost => t.surface_pressed
+        ui.kit.ButtonKind.Danger => ui.Color.over_srgb(t.danger_bg, t.danger_text, 0.18)
+    }
+}
+
+fn draw_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    spec: ButtonSpec,
+    t: DesignTokens,
+    anim: ui.Transition,
+    move msg: Msg,
+) {
+    let pt: f32 = if spec.small { TYPE_SM } else { TYPE_MD }
+    let h: f32 = if spec.small { BUTTON_SM_H } else { BUTTON_MD_H }
+    let pad: ui.Insets = if spec.small { ui.Insets.xy(SPACE_8, SPACE_4) } else { ui.Insets.xy(SPACE_12, SPACE_4) }
+    let w: ui.Sizing = if spec.fill { .Fill } else { .Hug }
+    let font: ui.Font = ui.Font.aligned(pt, ui.FACE_MEDIUM, spec.align)
+    if spec.disabled {
+        let _ = move msg
+        let st = v.style(ui.Style {
+            bg: .Some(t.surface_hover)
+            border_w: 1.0
+            border: .Some(t.border)
+            radius: RADIUS_MD
+            pad: pad
+            transition: anim
+        })
+        v.row(key, ui.Box { style: st, w: w, h: .Fixed { pt: h }, align: .Center }, |mut v| {
+            v.describe(ui.DISABLED, "")
+            let label_st = v.style(ui.Style { font: font, color: .Some(t.muted) })
+            v.text_box("label", label, w, .Hug, label_st)
+        })
+        return
+    }
+    let bg: ui.Color = button_bg(t, spec.kind)
+    let fg: ui.Color = button_fg(t, spec.kind)
+    let (border, border_w) = button_border(t, spec.kind)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: font
+        bg: .Some(bg)
+        hover_bg: .Some(button_hover(t, spec.kind))
+        pressed_bg: .Some(button_pressed(t, spec.kind))
+        color: .Some(fg)
+        border_w: border_w
+        border: .Some(border)
+        radius: RADIUS_MD
+        pad: pad
+        focus_for: id
+        transition: anim
+    })
+    v.button_box(key, label, w, .Fixed { pt: h }, st, move msg)
+}
+
+fn draw_badge(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    tone: ui.kit.BadgeTone,
+    t: DesignTokens,
+    anim: ui.Transition,
+) {
+    let (bg, fg) = badge_palette(t, tone)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        radius: RADIUS_SM
+        corners: .Rounded
+        pad: ui.Insets.xy(5.0, 2.0)
+        transition: anim
+    })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Hug, align: .Center }, |mut v| {
+        let text_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_MEDIUM), color: .Some(fg) })
+        v.text("label", label, text_st)
+    })
+}
+
+fn draw_segments(
+    mut v: ui.View<Msg>,
+    key: str,
+    labels: [str],
+    selected: u64,
+    width: f32,
+    t: DesignTokens,
+    anim: ui.Transition,
+    pick: |u64| -> Msg,
+) {
+    let n: u64 = labels.len()
+    if n == 0u64 { return }
+    let item_w: f32 = (width - SPACE_4 * (n - 1u64).to_f32()) / n.to_f32()
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 28.0 }, gap: SPACE_4, align: .Center }, |mut v| {
+        for i in 0..n {
+            let is_sel: bool = i == selected
+            let opt_key: str = "opt_${i}"
+            let id = v.scope_id().child(opt_key)
+            let bg: ui.Color = if is_sel { t.accent_soft } else { ui.Color.clear() }
+            let hover: ui.Color = if is_sel { t.surface_pressed } else { t.surface_hover }
+            let st = v.style(ui.Style {
+                font: ui.Font.aligned(TYPE_SM, if is_sel { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ui.TextAlign.Center)
+                bg: .Some(bg)
+                hover_bg: .Some(hover)
+                pressed_bg: .Some(t.surface_pressed)
+                color: .Some(if is_sel { t.text } else { t.muted })
+                radius: RADIUS_MD
+                pad: ui.Insets.xy(SPACE_4, SPACE_4)
+                focus_for: id
+                transition: anim
+            })
+            v.button_box(opt_key, labels[i], .Fixed { pt: item_w }, .Fill, st, pick(i))
+            v.describe(if is_sel { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+    })
+}
+
+fn app_state_tone(state: UiState, machine: MachinePhase, sample: SamplePhase) -> ui.kit.BadgeTone {
+    if machine is MachinePhase.Starting || sample is SamplePhase.Starting {
+        return ui.kit.BadgeTone.Warn
+    }
+    match state {
+        UiState.Running { .. } => ui.kit.BadgeTone.Ok
+        UiState.Error { .. } => ui.kit.BadgeTone.Danger
+        UiState.Loading => ui.kit.BadgeTone.Warn
+        UiState.Idle => ui.kit.BadgeTone.Neutral
+    }
+}
+
+fn app_state_label(state: UiState, machine: MachinePhase, sample: SamplePhase) -> str {
+    if machine is MachinePhase.Starting || sample is SamplePhase.Starting {
+        return "starting"
+    }
+    match state {
+        UiState.Running { .. } => "running"
+        UiState.Error { .. } => "stopped"
+        UiState.Loading => "loading"
+        UiState.Idle => "idle"
+    }
+}
+
+fn draw_sidebar_nav_item(
+    mut v: ui.View<Msg>,
+    section: Section,
+    selected: bool,
+    t: DesignTokens,
+    anim: ui.Transition,
+) {
+    let key: str = "nav_${section_key(section)}"
+    let id = v.scope_id().child(key)
+    let bg: ui.Color = if selected { t.accent_soft } else { ui.Color.clear() }
+    let hover: ui.Color = if selected { t.surface_pressed } else { t.surface_hover }
+    let ink: ui.Color = if selected { t.text } else { t.muted }
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(TYPE_MD, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, ui.TextAlign.Center)
+        bg: .Some(bg)
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(t.surface_pressed)
+        color: .Some(ink)
+        radius: RADIUS_MD
+        pad: ui.Insets.xy(SPACE_8, SPACE_4)
+        focus_for: id
+        transition: anim
+    })
+    v.button_box(key, section_label(section), .Fill, .Fixed { pt: NAV_H }, st, Msg.SelectSection { section })
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+fn draw_sidebar(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let sidebar_st = v.style(ui.Style { bg: .Some(t.sidebar), transition: anim })
+    v.col("sidebar", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill, gap: SPACE_8, pad: ui.Insets.all(SPACE_8), style: sidebar_st }, |mut v| {
+        v.col("sidebar_top", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8 }, |mut v| {
+            v.row("brand", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+                let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+                v.text("app_title", "bloodpod", title_st)
+                draw_badge(mut v, "app_status", app_state_label(s.state, s.machine, s.sample), app_state_tone(s.state, s.machine, s.sample), t, anim)
+            })
+            v.col("nav", ui.Box { h: .Hug, w: .Fill, gap: SPACE_4 }, |mut v| {
+                let sections = [Section.Containers, Section.Images, Section.Pods, Section.Volumes, Section.Networks]
+                for sec in sections {
+                    draw_sidebar_nav_item(mut v, sec, s.section == sec, t, anim)
+                }
+            })
+        })
+        v.spacer("sidebar_spacer", .Fill, .Fill)
+        v.col("sidebar_footer", ui.Box { h: .Hug, w: .Fill, gap: SPACE_4 }, |mut v| {
+            let rule_st = v.style(ui.Style { bg: .Some(t.border) })
+            v.rect("footer_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+            v.decorative()
+            let theme_label: str = if s.theme_mode == ThemeMode.Dark { "Theme: Dark" } else { "Theme: Light" }
+            draw_button(mut v, "theme_toggle", theme_label, ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true }, t, anim, Msg.ToggleTheme)
+            let motion_label: str = if s.reduced_motion { "Motion: Reduced" } else { "Motion: Full" }
+            draw_button(mut v, "motion_toggle", motion_label, ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true }, t, anim, Msg.ToggleMotion)
+            let palette_open: bool = s.overlay is Overlay.Palette { .. }
+            draw_button(mut v, "palette_trigger", "Commands (Cmd-K)", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true, fill: true }, t, anim, Msg.PaletteOpen)
+            v.describe(if palette_open { ui.EXPANDED } else { 0u8 }, "Commands")
+        })
+    })
+}
+
+fn draw_containers_header(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    v.row("containers_header", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+        let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("section_title", "Containers", title_st)
+        let count_label: str = match s.state {
+            UiState.Running { containers } => "${containers.len()} containers"
+            _ => ""
+        }
+        let meta_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+        if !count_label.is_empty() {
+            v.text("container_count", count_label, meta_st)
+        }
+        v.spacer("header_spacer", .Fill, .Fixed { pt: 0.0 })
+        if !s.action_error.is_empty() {
+            draw_badge(mut v, "action_error", s.action_error.clone(), ui.kit.BadgeTone.Danger, t, anim)
+        }
+        if !s.last_action.is_empty() {
+            draw_badge(mut v, "last_action", s.last_action.clone(), ui.kit.BadgeTone.Ok, t, anim)
+        }
+    })
+}
+
+fn draw_containers_toolbar(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    v.col("toolbar", ui.Box { h: .Hug, w: .Fill, gap: SPACE_4 }, |mut v| {
+        v.row("toolbar_actions", ui.Box { h: .Fixed { pt: 26.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+            draw_button(mut v, "refresh", "Refresh", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true }, t, anim, Msg.Refresh)
+            let meta_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+            v.text("auto_refresh_label", "Auto-refresh · 5s", meta_st)
+            if s.refreshing {
+                v.text("refreshing_label", "Refreshing…", meta_st)
             }
-            let phase_tone: ui.kit.BadgeTone = match ex.phase {
-                ExecPhase.Failed => ui.kit.BadgeTone.Danger
-                ExecPhase.Exited => ui.kit.BadgeTone.Neutral
-                _ => ui.kit.BadgeTone.Ok
+            v.spacer("toolbar_actions_spacer", .Fill, .Fixed { pt: 0.0 })
+            if !s.last_updated.is_empty() {
+                v.text("last_updated", s.last_updated.clone(), meta_st)
             }
-            ui.kit.badge(mut v, "exec_phase", phase_label, phase_tone, THEME)
-            let priv_tone: ui.kit.BadgeTone = if ex.privilege_warn {
-                ui.kit.BadgeTone.Warn
+        })
+        v.row("toolbar_filters", ui.Box { h: .Fixed { pt: 30.0 }, w: .Fill, gap: SPACE_4, align: .Center }, |mut v| {
+            let field_id = v.scope_id().child("filter_text")
+            let field_st = v.style(ui.Style {
+                pad: ui.Insets.xy(SPACE_8, SPACE_4)
+                radius: RADIUS_MD
+                focus_for: field_id
+                bg: .Some(t.bg)
+                color: .Some(t.text)
+                border_w: 1.0
+                border: .Some(t.border)
+                transition: anim
+            })
+            v.text_field("filter_text", "Filter", s.filter.filter_field, ui.FieldSpec { w: .Fixed { pt: 140.0 }, h: .Fixed { pt: 28.0 }, style: field_st }, filter_changed)
+            draw_segments(mut v, "state_filter", ["All", "Running", "Exited", "Created"], state_filter_index(s.filter.state_filter), 232.0, t, anim, |ix| Msg.SetStateFilter { f: state_filter_from_index(ix) })
+            draw_segments(mut v, "sort_key", ["Name", "State", "Image"], sort_key_index(s.filter.sort_key), 128.0, t, anim, |ix| Msg.SetSortKey { key: sort_key_from_index(ix) })
+            let dir_label: str = if s.filter.sort_dir == SortDir.Asc { "↑" } else { "↓" }
+            draw_button(mut v, "sort_dir", dir_label, ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true }, t, anim, Msg.ToggleSortDir)
+            v.describe(0u8, if s.filter.sort_dir == SortDir.Asc { "Sort ascending" } else { "Sort descending" })
+            draw_button(mut v, "clear_filter", "Clear", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true }, t, anim, Msg.ClearFilter)
+        })
+    })
+}
+
+fn draw_empty_state(
+    mut v: ui.View<Msg>,
+    title: str,
+    detail: str,
+    action_label: str,
+    t: DesignTokens,
+    anim: ui.Transition,
+    move action: Msg,
+    action_disabled: bool,
+) {
+    v.col("empty_state", ui.Box { h: .Fill, w: .Fill, gap: SPACE_8, align: .Center, justify: .Center, pad: ui.Insets.all(SPACE_24) }, |mut v| {
+        let title_st = v.style(ui.Style { font: ui.Font.aligned(TYPE_LG, ui.FACE_SEMIBOLD, .Center), color: .Some(t.text) })
+        v.text("empty_title", title, title_st)
+        let detail_st = v.style(ui.Style { font: ui.Font.aligned(TYPE_MD, ui.FACE_REGULAR, .Center), color: .Some(t.muted) })
+        v.text("empty_detail", detail, detail_st)
+        draw_button(mut v, "empty_action", action_label, ButtonSpec { kind: ui.kit.ButtonKind.Primary, small: false, disabled: action_disabled }, t, anim, move action)
+    })
+}
+
+fn draw_container_row(
+    c: Container,
+    s: AppState,
+    t: DesignTokens,
+    anim: ui.Transition,
+    mut v: ui.View<Msg>,
+) {
+    let id: str = c.Id.clone()
+    let row_key: str = "row_${id}"
+    let row_id = v.scope_id().child(row_key)
+    let pending_verb: Option<ActionVerb> = active_pending_verb(s.pending, id)
+    let any_pending: bool = s.pending is .Some(_)
+    let pending_this: bool = pending_verb is .Some(_)
+    let state_label: str = match pending_verb {
+        .Some(verb) => optimistic_verb_label(verb).clone()
+        .None => c.State.clone()
+    }
+    let tone: ui.kit.BadgeTone = if pending_this { ui.kit.BadgeTone.Warn } else { state_badge_tone(c.State) }
+    let name: str = std.text.join(c.Names, ", ")
+    let display_name: str = if name.is_empty() { id.clone() } else { name }
+    let ports: str = ports_label(c.Ports)
+    let meta: str = if ports.is_empty() { c.Image.clone() } else { "${c.Image} · ${ports}" }
+
+    let row_st = v.style(ui.Style {
+        bg: .Some(t.surface)
+        hover_bg: .Some(t.surface_hover)
+        pressed_bg: .Some(t.surface_pressed)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: RADIUS_MD
+        pad: ui.Insets { left: SPACE_8, top: 0.0, right: SPACE_8, bottom: 0.0 }
+        focus_for: row_id
+        transition: anim
+    })
+    let g = v.open_row(row_key, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: ROW_H }, gap: SPACE_8, align: .Center })
+    defer v.end(move g)
+    v.on_click(Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Details })
+    v.describe(ui.SELECTABLE, "${display_name} ${state_label}")
+
+    v.col("summary_${id}", ui.Box { w: .Fill, h: .Hug, gap: 0.0, justify: .Center }, |mut v| {
+        v.row("primary_line_${id}", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+            let name_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_MEDIUM), color: .Some(t.text) })
+            v.text("name_${id}", display_name.clone(), name_st)
+            draw_badge(mut v, "state_${id}", state_label.clone(), tone, t, anim)
+        })
+        let meta_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+        v.text("meta_${id}", meta, meta_st)
+    })
+
+    let primary_verb: ActionVerb = primary_verb_for_state(c.State)
+    let action_label: str = match pending_verb {
+        .Some(verb) => optimistic_action_label(verb)
+        .None => action_verb_label(primary_verb)
+    }
+    let action_msg: Msg = match primary_verb {
+        ActionVerb.Stop => Msg.Stop { id: id.clone() }
+        _ => Msg.Start { id: id.clone() }
+    }
+    draw_button(
+        mut v,
+        "primary_${id}",
+        action_label,
+        ButtonSpec {
+            kind: if primary_verb == ActionVerb.Stop { ui.kit.ButtonKind.Secondary } else { ui.kit.ButtonKind.Primary }
+            small: true
+            disabled: any_pending
+        },
+        t,
+        anim,
+        action_msg,
+    )
+    if exec_available(c.State) {
+        draw_button(
+            mut v,
+            "exec_${id}",
+            "Exec",
+            ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true, disabled: any_pending },
+            t,
+            anim,
+            Msg.ExecOpen { id: id.clone(), name: display_name.clone() },
+        )
+    }
+    draw_button(
+        mut v,
+        "overflow_${id}",
+        "More",
+        ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, disabled: any_pending },
+        t,
+        anim,
+        Msg.OpenRowMenu { id: id.clone() },
+    )
+    if !any_pending {
+        let menu_open: bool = match s.overlay {
+            Overlay.RowMenu { id: open_id } => open_id == id
+            _ => false
+        }
+        v.describe(if menu_open { ui.SELECTABLE | ui.EXPANDED } else { ui.SELECTABLE }, "More actions for ${display_name}")
+    }
+}
+
+fn draw_containers_content(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    match s.state {
+        UiState.Idle => {
+            draw_empty_state(mut v, "Ready", "Podman state has not been checked yet.", "Refresh", t, anim, Msg.Refresh, false)
+        }
+        UiState.Loading => {
+            draw_empty_state(mut v, "Loading", "Querying Podman...", "Refresh", t, anim, Msg.Refresh, false)
+        }
+        UiState.Error { .. } => {
+            match s.machine {
+                MachinePhase.Starting => {
+                    draw_empty_state(mut v, "Starting Podman machine…", "Waiting for Podman to become available.", "Starting…", t, anim, Msg.StartMachine, true)
+                }
+                MachinePhase.Failed { msg } => {
+                    draw_empty_state(mut v, "Couldn't start Podman machine", msg, "Retry", t, anim, Msg.StartMachine, false)
+                }
+                MachinePhase.Idle => {
+                    draw_empty_state(mut v, "Podman isn't running", "The Podman machine is stopped, so there are no containers to show.", "Start Podman machine", t, anim, Msg.StartMachine, false)
+                }
+            }
+        }
+        UiState.Running { containers } => {
+            if containers.is_empty() {
+                match s.sample {
+                    SamplePhase.Starting => {
+                        draw_empty_state(mut v, "Running sample container…", "Pulling the sample image and starting the container.", "Starting…", t, anim, Msg.RunSample, true)
+                    }
+                    SamplePhase.Failed { msg } => {
+                        draw_empty_state(mut v, "Couldn't run sample container", msg, "Retry", t, anim, Msg.RunSample, false)
+                    }
+                    SamplePhase.Idle => {
+                        draw_empty_state(mut v, "No containers yet", "Podman is running but no containers exist.", "Run sample container", t, anim, Msg.RunSample, false)
+                    }
+                }
             } else {
-                ui.kit.BadgeTone.Neutral
+                let visible: Vec<Container> = visible_containers(containers, s.filter)
+                if visible.is_empty() {
+                    draw_empty_state(mut v, "No containers match", "Try adjusting the filter.", "Clear filter", t, anim, Msg.ClearFilter, false)
+                } else {
+                    v.scroll("container_list", ui.Box { w: .Fill, h: .Fill, gap: SPACE_4 }, |mut v| {
+                        for c in visible {
+                            draw_container_row(c, s, t, anim, mut v)
+                        }
+                    })
+                }
             }
-            ui.kit.badge(mut v, "exec_priv", ex.privilege.clone(), priv_tone, THEME)
-            v.button("exec_paste", "Paste", Msg.ExecPaste)
-            let mirror_label: str = if ex.show_mirror { "Hide text mirror" } else { "Text mirror" }
-            v.button("exec_mirror", mirror_label, Msg.ExecToggleMirror)
-            v.button("exec_close", "Close session", Msg.ExecClose)
         }
-        let info_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-        let shell_text: str = if ex.shell.is_empty() { "Shell: discovering…" } else { "Shell: ${ex.shell}" }
-        v.text("exec_info", "${shell_text} · ${ex.status_text}", info_st)
-        v.text("exec_policy", ex.detach_policy.clone(), info_st)
-        ui.kit.divider_h(mut v, "exec_div", THEME)
-        v.col("terminal_input", ui.Box { w: .Fill, h: .Fixed(232.0) }) { mut v =>
+    }
+}
+
+fn draw_containers_workspace(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    v.col("containers_view", ui.Box { h: .Fill, w: .Fill, gap: SPACE_8 }, |mut v| {
+        draw_containers_header(s, t, anim, mut v)
+        draw_containers_toolbar(s, t, anim, mut v)
+        draw_containers_content(s, t, anim, mut v)
+    })
+}
+
+fn draw_section_workspace(s: AppState, section: Section, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    v.col("section_view", ui.Box { h: .Fill, w: .Fill, gap: SPACE_8 }, |mut v| {
+        v.row("section_header", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+            let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+            v.text("section_title", section_label(section), title_st)
+            v.spacer("section_spacer", .Fill, .Fixed { pt: 0.0 })
+            draw_button(mut v, "section_refresh", "Refresh", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true }, t, anim, Msg.Refresh)
+        })
+        let panel_st = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_12), transition: anim })
+        v.col("section_panel", ui.Box { style: panel_st, h: .Fill, w: .Fill, gap: SPACE_8 }, |mut v| {
+            let body: str = if !s.section_loaded { "Loading…" } else if s.section_text.is_empty() { "Nothing to show." } else { s.section_text.clone() }
+            let body_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_MONO), color: .Some(t.text) })
+            v.scroll("section_scroll", ui.Box { h: .Fill, w: .Fill, gap: SPACE_4 }, |mut v| {
+                v.text("section_text", body, body_st)
+            })
+        })
+    })
+}
+
+fn draw_browse(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    match s.section {
+        Section.Containers => draw_containers_workspace(s, t, anim, mut v)
+        other => draw_section_workspace(s, other, t, anim, mut v)
+    }
+}
+
+fn draw_inspector_details(c: Container, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let label_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_MEDIUM), color: .Some(t.muted) })
+    let value_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_REGULAR), color: .Some(t.text) })
+    let ports: str = ports_label(c.Ports)
+    v.col("details_fields", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8 }, |mut v| {
+        draw_detail_field(mut v, "detail_id", "Id", c.Id.clone(), label_st, value_st)
+        draw_detail_field(mut v, "detail_state", "State", c.State.clone(), label_st, value_st)
+        draw_detail_field(mut v, "detail_status", "Status", c.Status.clone(), label_st, value_st)
+        draw_detail_field(mut v, "detail_image", "Image", c.Image.clone(), label_st, value_st)
+        if !ports.is_empty() {
+            draw_detail_field(mut v, "detail_ports", "Ports", ports, label_st, value_st)
+        }
+    })
+}
+
+fn draw_detail_field(mut v: ui.View<Msg>, key: str, label: str, value: str, label_st: ui.StyleId, value_st: ui.StyleId) {
+    v.row(key, ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+        v.text("label", label, label_st)
+        v.text("value", value, value_st)
+    })
+}
+
+fn draw_inspector(
+    s: AppState,
+    id: str,
+    name: str,
+    tab: InspectorTab,
+    text: str,
+    t: DesignTokens,
+    anim: ui.Transition,
+    mut v: ui.View<Msg>,
+) {
+    let container_opt: Option<Container> = match s.state {
+        UiState.Running { containers } => find_container(containers, id)
+        _ => Option.None
+    }
+    v.col("inspector", ui.Box { h: .Fill, w: .Fill, gap: SPACE_8 }, |mut v| {
+        v.row("inspector_header", ui.Box { h: .Fixed { pt: 32.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+            draw_button(mut v, "inspector_back", "Back", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true }, t, anim, Msg.CloseInspector)
+            let name_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+            v.text("inspector_name", name, name_st)
+            match container_opt {
+                .Some(c) => {
+                    let pending_verb: Option<ActionVerb> = active_pending_verb(s.pending, id)
+                    let state_label: str = match pending_verb {
+                        .Some(verb) => optimistic_verb_label(verb).clone()
+                        .None => c.State.clone()
+                    }
+                    let tone: ui.kit.BadgeTone = if pending_verb is .Some(_) { ui.kit.BadgeTone.Warn } else { state_badge_tone(c.State) }
+                    draw_badge(mut v, "inspector_state", state_label, tone, t, anim)
+                    v.spacer("inspector_spacer", .Fill, .Fixed { pt: 0.0 })
+                    let primary_verb: ActionVerb = primary_verb_for_state(c.State)
+                    let action_label: str = match pending_verb {
+                        .Some(verb) => optimistic_action_label(verb)
+                        .None => action_verb_label(primary_verb)
+                    }
+                    let action_msg: Msg = match primary_verb {
+                        ActionVerb.Stop => Msg.Stop { id: id.clone() }
+                        _ => Msg.Start { id: id.clone() }
+                    }
+                    draw_button(
+                        mut v,
+                        "inspector_primary",
+                        action_label,
+                        ButtonSpec {
+                            kind: if primary_verb == ActionVerb.Stop { ui.kit.ButtonKind.Secondary } else { ui.kit.ButtonKind.Primary }
+                            small: true
+                            disabled: s.pending is .Some(_)
+                        },
+                        t,
+                        anim,
+                        action_msg,
+                    )
+                }
+                .None => {}
+            }
+        })
+        ui.kit.tabs(
+            mut v,
+            "inspector_tabs",
+            ["Details", "Logs", "Inspect", "Metrics"],
+            inspector_tab_index(tab),
+            .Underline,
+            t.theme,
+            |ix| Msg.InspectorTab { tab: inspector_tab_from_index(ix) },
+        )
+        let panel_st = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_12), transition: anim })
+        v.col("inspector_panel", ui.Box { style: panel_st, h: .Fill, w: .Fill, gap: SPACE_8 }, |mut v| {
+            match tab {
+                InspectorTab.Details => {
+                    match container_opt {
+                        .Some(c) => draw_inspector_details(c, t, anim, mut v)
+                        .None => {
+                            let missing_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_REGULAR), color: .Some(t.muted) })
+                            v.text("inspector_missing", "This container no longer exists.", missing_st)
+                        }
+                    }
+                }
+                _ => {
+                    let body: str = if text.is_empty() { "No output." } else { text.clone() }
+                    let body_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_MONO), color: .Some(t.text) })
+                    v.scroll("inspector_text_scroll", ui.Box { h: .Fill, w: .Fill, gap: SPACE_4 }, |mut v| {
+                        v.text("inspector_text", body, body_st)
+                    })
+                }
+            }
+        })
+    })
+}
+
+fn draw_exec_panel(ex: ExecSession, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let panel_st = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_12), transition: anim })
+    v.col("terminal_panel", ui.Box { style: panel_st, w: .Fill, h: .Fill, gap: SPACE_8 }, |mut v| {
+        let cname: str = if ex.container_name.is_empty() { ex.container_id.clone() } else { ex.container_name.clone() }
+        v.row("terminal_hdr", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center, justify: .SpaceBetween }, |mut v| {
+            v.row("terminal_hdr_left", ui.Box { h: .Hug, gap: SPACE_8, align: .Center }, |mut v| {
+                let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+                v.text("exec_title", "Exec: ${cname}", title_st)
+                let phase_label: str = match ex.phase {
+                    ExecPhase.Starting => "starting"
+                    ExecPhase.Active => "active"
+                    ExecPhase.Exiting => "exiting"
+                    ExecPhase.Exited => "exited"
+                    ExecPhase.Failed => "failed"
+                }
+                let phase_tone: ui.kit.BadgeTone = match ex.phase {
+                    ExecPhase.Failed => ui.kit.BadgeTone.Danger
+                    ExecPhase.Exited => ui.kit.BadgeTone.Neutral
+                    _ => ui.kit.BadgeTone.Ok
+                }
+                draw_badge(mut v, "exec_phase", phase_label, phase_tone, t, anim)
+            })
+            v.row("terminal_hdr_actions", ui.Box { h: .Hug, gap: SPACE_4, align: .Center }, |mut v| {
+                draw_button(mut v, "exec_paste", "Paste", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true }, t, anim, Msg.ExecPaste)
+                let mirror_label: str = if ex.show_mirror { "Hide mirror" } else { "Text mirror" }
+                draw_button(mut v, "exec_mirror", mirror_label, ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true }, t, anim, Msg.ExecToggleMirror)
+                draw_button(mut v, "exec_close", "Close session", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true }, t, anim, Msg.ExecClose)
+            })
+        })
+        v.row("terminal_meta", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+            let priv_tone: ui.kit.BadgeTone = if ex.privilege_warn { ui.kit.BadgeTone.Warn } else { ui.kit.BadgeTone.Neutral }
+            draw_badge(mut v, "exec_priv", ex.privilege.clone(), priv_tone, t, anim)
+            let info_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+            let shell_text: str = if ex.shell.is_empty() { "Shell: discovering…" } else { "Shell: ${ex.shell}" }
+            v.text("exec_info", "${shell_text} · ${ex.status_text}", info_st)
+        })
+        let policy_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+        v.text("exec_policy", ex.detach_policy.clone(), policy_st)
+        ui.kit.divider_h(mut v, "exec_div", t.theme)
+        v.col("terminal_input", ui.Box { w: .Fill, h: .Fixed { pt: 232.0 } }, |mut v| {
             ui.terminal.view_pane(ex.pane, mut v)
-        }
+        })
         v.on_input(|move ev| {
             match input_event_to_term_input(move ev) {
-                .Some(input) => .Send(Msg.TerminalInput { input: input }),
+                .Some(input) => .Send(Msg.TerminalInput { input })
                 .None => .Pass,
             }
         })
         v.describe(0u8, ex.mirror_text.clone())
         if ex.show_mirror {
-            ui.kit.divider_h(mut v, "mirror_div", THEME)
-            v.scroll("mirror_scroll", ui.Box { gap: 4.0, h: .Fixed(48.0) }) { mut v =>
-                let mst = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.text) })
+            ui.kit.divider_h(mut v, "mirror_div", t.theme)
+            v.scroll("mirror_scroll", ui.Box { gap: SPACE_4, h: .Fixed { pt: 48.0 } }, |mut v| {
+                let mst = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_MONO), color: .Some(t.text) })
                 v.text("mirror_text", ex.mirror_text.clone(), mst)
-            }
+            })
         }
+    })
+}
+
+fn draw_confirm_actions(id: str, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    v.row("confirm_actions", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center, justify: .End }, |mut v| {
+        draw_button(mut v, "cancel_remove", "Cancel", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: false }, t, anim, Msg.CancelRemove)
+        draw_button(mut v, "confirm_remove", "Remove", ButtonSpec { kind: ui.kit.ButtonKind.Danger, small: false }, t, anim, Msg.ConfirmRemove { id: id.clone() })
+    })
+}
+
+fn draw_confirm_remove(id: str, name: str, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let detail_text: str = "Remove ${name}? This permanently deletes the container and cannot be undone."
+    ui.kit.dialog(mut v, "confirm_remove_dialog", true, "Remove container", t.theme, Msg.CancelRemove, |mut v| {
+        let detail_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_REGULAR), color: .Some(t.text) })
+        v.text("confirm_detail", detail_text.clone(), detail_st)
+        draw_confirm_actions(id, t, anim, mut v)
+    })
+}
+
+fn draw_row_menu(s: AppState, id: str, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let container_opt: Option<Container> = match s.state {
+        UiState.Running { containers } => find_container(containers, id)
+        _ => Option.None
     }
+    let .Some(c) = container_opt else {
+        return
+    }
+    let joined: str = std.text.join(c.Names, ", ")
+    let name: str = if joined.is_empty() { c.Id.clone() } else { joined }
+    let cfg = ui.kit.PopoverConfig {
+        width: 200.0
+        max_height: 320.0
+        radius: RADIUS_MD
+        pad: SPACE_4
+        side: .Bottom
+        align: .End
+        dismiss_on_outside: true
+        dismiss_on_escape: true
+    }
+    ui.kit.popover(mut v, "row_menu", true, t.theme, cfg, Msg.OverlayClose, |mut v| {
+        draw_button(mut v, "menu_details", "Details", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Details })
+        draw_button(mut v, "menu_logs", "Logs", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Logs })
+        draw_button(mut v, "menu_inspect", "Inspect", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Inspect })
+        draw_button(mut v, "menu_metrics", "Metrics", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.OpenInspector { id: id.clone(), tab: InspectorTab.Metrics })
+        if exec_available(c.State) {
+            draw_button(mut v, "menu_exec", "Exec", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.ExecOpen { id: id.clone(), name: name.clone() })
+        }
+        if action_valid_for_state(ActionVerb.Restart, c.State) {
+            draw_button(mut v, "menu_restart", "Restart", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.Restart { id: id.clone() })
+        }
+        let rule_st = v.style(ui.Style { bg: .Some(t.border) })
+        v.rect("menu_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+        v.decorative()
+        draw_button(mut v, "menu_remove", "Remove", ButtonSpec { kind: ui.kit.ButtonKind.Danger, small: true, fill: true, align: .Left }, t, anim, Msg.Remove { id: id.clone() })
+    })
+}
+
+fn draw_palette(state: PaletteState, s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let cfg = ui.kit.PopoverConfig {
+        width: 420.0
+        max_height: 340.0
+        radius: RADIUS_MD
+        pad: SPACE_8
+        side: .Top
+        align: .Center
+        dismiss_on_outside: true
+        dismiss_on_escape: true
+    }
+    ui.kit.popover(mut v, "palette", true, t.theme, cfg, Msg.PaletteClose, |mut v| {
+        v.key(.Escape, ui.Mods {}, Msg.PaletteClose)
+        v.key(.Up, ui.Mods {}, Msg.PaletteMove { delta: -1 })
+        v.key(.Down, ui.Mods {}, Msg.PaletteMove { delta: 1 })
+        v.key(.Enter, ui.Mods {}, Msg.PaletteRun)
+        let query_id = v.scope_id().child("palette_query")
+        let field_st = v.style(ui.Style {
+            pad: ui.Insets.xy(SPACE_8, SPACE_4)
+            radius: RADIUS_MD
+            focus_for: query_id
+            bg: .Some(t.bg)
+            color: .Some(t.text)
+            border_w: 1.0
+            border: .Some(t.border)
+            transition: anim
+        })
+        v.text_field("palette_query", "Search commands", state.query_field, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: field_st }, palette_changed)
+        let commands = palette_commands(s)
+        let filtered = palette_filter_indices(commands, state.query_field.value.clone())
+        let count: u64 = filtered.len()
+        let sel: u64 = if count == 0u64 { 0u64 } else { state.selected % count }
+        if count == 0u64 {
+            let empty_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_REGULAR), color: .Some(t.muted) })
+            v.text("palette_empty", "No matching commands", empty_st)
+        } else {
+            v.col("palette_list_wrap", ui.Box { h: .Fixed { pt: 220.0 }, w: .Fill }, |mut v| {
+                v.scroll("palette_list", ui.Box { w: .Fill, gap: SPACE_4 }, |mut v| {
+                    for rank in 0..count {
+                        let full_ix: u64 = filtered[rank]
+                        let label: str = commands[full_ix].label.clone()
+                        let key: str = "cmd_${full_ix}"
+                        let cmd_id = v.scope_id().child(key)
+                        let selected: bool = rank == sel
+                        let bg: ui.Color = if selected { t.accent_soft } else { ui.Color.clear() }
+                        let hover: ui.Color = if selected { t.surface_pressed } else { t.surface_hover }
+                        let row_st = v.style(ui.Style {
+                            font: ui.Font.aligned(TYPE_MD, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ui.TextAlign.Left)
+                            bg: .Some(bg)
+                            hover_bg: .Some(hover)
+                            pressed_bg: .Some(t.surface_pressed)
+                            color: .Some(t.text)
+                            radius: RADIUS_SM
+                            pad: ui.Insets.xy(SPACE_8, SPACE_4)
+                            focus_for: cmd_id
+                            transition: anim
+                        })
+                        v.button_box(key, label, .Fill, .Fixed { pt: BUTTON_SM_H }, row_st, Msg.PaletteRunAt { index: full_ix })
+                        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                })
+            })
+        }
+    })
 }
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let t = ui.kit.kit_theme(THEME)
-    v.col("root", ui.Box { gap: 12.0, pad: ui.Insets.all(16.0), h: .Fill }) { mut v =>
-        // Header: left (title + status + last-updated) | right (error + working + last_action + refresh)
-        v.row("header", ui.Box { gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.row("hdr_left", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                v.label("bloodpod")
-                match s.state {
-                    UiState.Running { .. } => ui.kit.badge(mut v, "status", "running", ui.kit.BadgeTone.Ok, THEME)
-                    UiState.Error { .. } => ui.kit.badge(mut v, "status", "stopped", ui.kit.BadgeTone.Danger, THEME)
-                    UiState.Loading => ui.kit.badge(mut v, "status", "loading", ui.kit.BadgeTone.Warn, THEME)
-                    UiState.Idle => ui.kit.badge(mut v, "status", "idle", ui.kit.BadgeTone.Neutral, THEME)
+    let t = tokens_for(s.theme_mode)
+    let anim = transition_for(is_reduced_motion(s))
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let chrome: ChromeInsets = chrome_insets(vw, vh, s.chrome_rect)
+    let root_st = v.style(ui.Style { bg: .Some(t.bg), transition: anim })
+    v.stack("root", ui.Box { style: root_st, w: .Fill, h: .Fill, pad: chrome.to_insets() }, |mut v| {
+        v.key(.Char { ch: 107u32 }, ui.Mods { cmd: true }, Msg.PaletteOpen)
+        v.key(.Char { ch: 107u32 }, ui.Mods { ctrl: true }, Msg.PaletteOpen)
+        v.row("frame", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+            draw_sidebar(s, t, anim, mut v)
+            let main_st = v.style(ui.Style { bg: .Some(t.bg), transition: anim })
+            v.col("main", ui.Box { style: main_st, w: .Fill, h: .Fill, gap: SPACE_8, pad: ui.Insets.all(SPACE_8) }, |mut v| {
+                match s.mode {
+                    Mode.Inspect { id, name, tab, text } => draw_inspector(s, id, name, tab, text, t, anim, mut v)
+                    Mode.Exec { session } => draw_exec_panel(session, t, anim, mut v)
+                    _ => draw_browse(s, t, anim, mut v)
                 }
-                if !s.last_updated.is_empty() {
-                    let ls = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-                    v.text("lastupd", s.last_updated.clone(), ls)
-                }
-            }
-            v.row("hdr_right", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                if !s.action_error.is_empty() {
-                    ui.kit.badge(mut v, "err", s.action_error.clone(), ui.kit.BadgeTone.Danger, THEME)
-                }
-                if !s.working.is_empty() {
-                    let ws = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-                    v.text("working", "working…", ws)
-                }
-                if !s.last_action.is_empty() {
-                    ui.kit.badge(mut v, "ok", s.last_action.clone(), ui.kit.BadgeTone.Ok, THEME)
-                }
-                v.button("refresh", "Refresh", Msg.Refresh)
-                v.button("images", "Images", Msg.ViewImages)
-                v.button("pods", "Pods", Msg.ViewPods)
-                v.button("volumes", "Volumes", Msg.ViewVolumes)
-                v.button("networks", "Networks", Msg.ViewNetworks)
-            }
+            })
+        })
+        match s.mode {
+            Mode.ConfirmRemove { id, name } => draw_confirm_remove(id, name, t, anim, mut v)
+            _ => {}
         }
-        ui.kit.divider_h(mut v, "div", THEME)
-        // Body
-        if s.exec is .Some(ex) {
-            draw_exec_panel(ex, mut v)
-        } else {
-        match s.state {
-            UiState.Idle => {
-                ui.kit.card_titled(mut v, "idle_card", "Ready", "Click Refresh to load containers.", .Elevated, THEME) { mut v =>
-                    v.label("Podman state has not been checked yet.")
-                }
-            }
-            UiState.Loading => {
-                ui.kit.card_titled(mut v, "loading_card", "Loading", "Querying Podman...", .Elevated, THEME) { mut v =>
-                    v.label("Please wait.")
-                }
-            }
-            UiState.Error { .. } => {
-                ui.kit.card_titled(mut v, "err_card", "Podman isn't running", "The Podman machine is stopped, so there are no containers to show.", .Elevated, THEME) { mut v =>
-                    v.row("err_btns", ui.Box { gap: 4.0 }) { mut v =>
-                        v.button("start_machine", "Start Podman machine", Msg.StartMachine)
-                        v.button("refresh2", "Refresh", Msg.Refresh)
-                    }
-                    v.label("Tip: podman machine start")
-                }
-            }
-            UiState.Running { containers } => {
-                if containers.is_empty() {
-                    ui.kit.card_titled(mut v, "empty_card", "No containers yet", "Podman is running but no containers exist.", .Elevated, THEME) { mut v =>
-                        v.row("empty_btns", ui.Box { gap: 4.0 }) { mut v =>
-                            v.button("run_sample", "Run sample container", Msg.RunSample)
-                            v.button("refresh3", "Refresh", Msg.Refresh)
-                        }
-                        v.label("Tip: podman run -d --name demo alpine sleep 300")
-                    }
-                } else {
-                    // Filter/sort controls (removed)
-                    // Filter/sort controls
-                    ui.kit.card_toned(mut v, "filter_bar", .Default, THEME) { mut v =>
-                        v.row("filter_row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                            v.text_field("filter_text", "Filter", s.filter.filter_field, ui.FieldSpec { w: .Fixed(160.0), h: .Fixed(24.0) }, filter_changed)
-                            v.button("sf_all", "All", Msg.SetStateFilter { f: StateFilter.All })
-                            v.button("sf_run", "Running", Msg.SetStateFilter { f: StateFilter.Running })
-                            v.button("sf_exit", "Exited", Msg.SetStateFilter { f: StateFilter.Exited })
-                            v.button("sf_created", "Created", Msg.SetStateFilter { f: StateFilter.Created })
-                        }
-                        v.row("sort_row", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                            v.label("Sort:")
-                            v.button("sk_name", "Name", Msg.SetSortKey { key: SortKey.Name })
-                            v.button("sk_state", "State", Msg.SetSortKey { key: SortKey.State })
-                            v.button("sk_image", "Image", Msg.SetSortKey { key: SortKey.Image })
-                            v.button("sort_dir", "ToggleDir", Msg.ToggleSortDir)
-                            v.button("clear_filter", "Clear", Msg.ClearFilter)
-                        }
-                    }
-                    // Derived visible list
-                    let visible: Vec<Container> = Vec.new()
-                    for c in containers {
-                        if matches_filter(c, s.filter) {
-                            visible.push(c.clone())
-                        }
-                    }
-                    // Sort visible
-                    if s.filter.sort_key == SortKey.Name {
-                        if s.filter.sort_dir == SortDir.Asc {
-                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(std.text.join(a.Names, ", "), std.text.join(b.Names, ", ")) })
-                        } else {
-                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(std.text.join(b.Names, ", "), std.text.join(a.Names, ", ")) })
-                        }
-                    } else if s.filter.sort_key == SortKey.State {
-                        if s.filter.sort_dir == SortDir.Asc {
-                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(a.State, b.State) })
-                        } else {
-                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(b.State, a.State) })
-                        }
-                    } else {
-                        if s.filter.sort_dir == SortDir.Asc {
-                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(a.Image, b.Image) })
-                        } else {
-                            visible.sort_by({ (a: Container, b: Container) -> Ordering => std.text.cmp(b.Image, a.Image) })
-                        }
-                    }
-                    if visible.is_empty() {
-                        ui.kit.card_titled(mut v, "no_match_card", "No containers match", "Try adjusting the filter.", .Elevated, THEME) { mut v =>
-                            v.button("clear_filter2", "Clear filter", Msg.ClearFilter)
-                        }
-                    } else {
-                        v.scroll("body", ui.Box { gap: 8.0, h: .Fill }) { mut v =>
-                            for c in visible {
-                            let is_working = s.working == c.Id
-                            let is_selected = s.selected == c.Id
-                            let is_confirming = s.confirm_remove == c.Id
-                            ui.kit.card_toned(mut v, "row_${c.Id}", .Default, THEME) { mut v =>
-                                // Primary row: name + state badge
-                                let cname: str = std.text.join(c.Names, ", ")
-                                v.row("row_hdr_${c.Id}", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                                    v.label(cname.clone())
-                                    ui.kit.badge(mut v, "st_${c.Id}", c.State.clone(), state_badge_tone(c.State), THEME)
-                                    if is_working {
-                                        let ws = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-                                        v.text("work_${c.Id}", "working…", ws)
-                                    }
-                                }
-                                // Secondary: image (demoted)
-                                let img_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-                                v.text("img_${c.Id}", c.Image.clone(), img_st)
-                                // Ports inline (recognition replaces recall)
-                                let pl = ports_label(c.Ports)
-                                if !pl.is_empty() {
-                                    let port_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.subtle) })
-                                    v.text("ports_${c.Id}", pl, port_st)
-                                }
-                                // Contextual actions: only show valid actions for state
-                                v.row("btns_${c.Id}", ui.Box { gap: 4.0 }) { mut v =>
-                                    if c.State != "running" {
-                                        v.button("start_${c.Id}", "Start", Msg.Start { id: c.Id.clone() })
-                                    }
-                                    if c.State == "running" {
-                                        let ename: str = if cname.is_empty() { c.Id.clone() } else { cname.clone() }
-                                        v.button("exec_${c.Id}", "Exec", Msg.ExecOpen { id: c.Id.clone(), name: ename })
-                                        v.button("stop_${c.Id}", "Stop", Msg.Stop { id: c.Id.clone() })
-                                        v.button("restart_${c.Id}", "Restart", Msg.Restart { id: c.Id.clone() })
-                                    }
-                                    if c.State != "running" && c.State != "created" {
-                                        v.button("restart_${c.Id}", "Restart", Msg.Restart { id: c.Id.clone() })
-                                    }
-                                    if is_confirming {
-                                        v.button("confirm_${c.Id}", "Confirm remove", Msg.ConfirmRemove { id: c.Id.clone() })
-                                        v.button("cancel_${c.Id}", "Cancel", Msg.CancelRemove)
-                                    } else {
-                                        v.button("remove_${c.Id}", "Remove", Msg.Remove { id: c.Id.clone() })
-                                    }
-                                    v.button("details_${c.Id}", "Details", Msg.Select { id: c.Id.clone() })
-                                    v.button("logs_${c.Id}", "Logs", Msg.ViewLogs { id: c.Id.clone() })
-                                    v.button("inspect_${c.Id}", "Inspect", Msg.Inspect { id: c.Id.clone() })
-                                    v.button("metrics_${c.Id}", "Metrics", Msg.ViewMetrics { id: c.Id.clone() })
-                                }
-                                // Details panel (progressive disclosure)
-                                if is_selected {
-                                    ui.kit.divider_h(mut v, "det_div_${c.Id}", THEME)
-                                    let det_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                                    v.text("det_id_${c.Id}", "Id: ${c.Id}", det_st)
-                                    v.text("det_status_${c.Id}", "Status: ${c.Status}", det_st)
-                                    if !pl.is_empty() {
-                                        v.text("det_ports_${c.Id}", "Ports: ${pl}", det_st)
-                                    }
-                                    v.text("det_image_${c.Id}", "Image: ${c.Image}", det_st)
-                                }
-                            }
-                        }
-                    }
-                }
-                }
-                // Modeless logs panel
-                match s.view_mode {
-                    ViewMode.Logs { id, text } => {
-                        ui.kit.card_toned(mut v, "logs_panel", .Elevated, THEME) { mut v =>
-                            v.row("logs_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-                                v.label("Logs: ${id}")
-                                v.button("close_logs", "Close", Msg.CloseView)
-                            }
-                            ui.kit.divider_h(mut v, "logs_div", THEME)
-                            let log_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                            v.text("logtext", text, log_st)
-                        }
-                    }
-                    ViewMode.Inspect { id, text } => {
-                        ui.kit.card_toned(mut v, "inspect_panel", .Elevated, THEME) { mut v =>
-                            v.row("inspect_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-                                v.label("Inspect: ${id}")
-                                v.button("close_inspect", "Close", Msg.CloseView)
-                            }
-                            ui.kit.divider_h(mut v, "inspect_div", THEME)
-                            let ins_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                            v.text("instext", text, ins_st)
-                        }
-                    }
-                    ViewMode.Metrics { id, text } => {
-                        ui.kit.card_toned(mut v, "metrics_panel", .Elevated, THEME) { mut v =>
-                            v.row("metrics_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-                                v.label("Metrics: ${id}")
-                                v.button("close_metrics", "Close", Msg.CloseView)
-                            }
-                            ui.kit.divider_h(mut v, "metrics_div", THEME)
-                            let met_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                            v.text("mettext", text, met_st)
-                        }
-                    }
-                    ViewMode.Images { text } => {
-                        ui.kit.card_toned(mut v, "images_panel", .Elevated, THEME) { mut v =>
-                            v.row("images_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-                                v.label("Images")
-                                v.button("close_images", "Close", Msg.CloseView)
-                            }
-                            ui.kit.divider_h(mut v, "images_div", THEME)
-                            let img_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                            v.text("imgtext", text, img_st)
-                        }
-                    }
-                    ViewMode.Resources { text } => {
-                        ui.kit.card_toned(mut v, "resources_panel", .Elevated, THEME) { mut v =>
-                            v.row("resources_hdr", ui.Box { gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
-                                v.label("Resources")
-                                v.button("close_resources", "Close", Msg.CloseView)
-                            }
-                            ui.kit.divider_h(mut v, "resources_div", THEME)
-                            let res_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.text) })
-                            v.text("restext", text, res_st)
-                        }
-                    }
-                    ViewMode.None => {}
-                }
-            }
+        match s.overlay {
+            Overlay.RowMenu { id } => draw_row_menu(s, id, t, anim, mut v)
+            Overlay.Palette { state } => draw_palette(state, s, t, anim, mut v)
+            Overlay.None => {}
         }
-        }
-    }
+    })
 }
-

@@ -1,6 +1,5 @@
 namespace app
 
-
 @derive(std.Json, Eq) pub struct Port { host_port: u32, container_port: u32, protocol: str }
 
 @derive(std.Json, Eq) pub struct Container { Id: str, Names: Vec<str>, Image: str, State: str, Status: str, Ports: Vec<Port> }
@@ -10,12 +9,29 @@ namespace app
 // Podman CLI JSON shapes (extra fields ignored by decoder)
 @derive(std.Json) pub struct PodmanPort { host_port: u32, container_port: u32, protocol: str }
 @derive(std.Json) pub struct PodmanContainer { Id: str, Names: Vec<str>, Image: str, State: str, Status: str, Ports: Option<Vec<PodmanPort>> }
+@derive(std.Json, Eq) pub struct PodmanMachine { Name: str, Default: bool, Running: bool, Starting: bool }
 
 @derive(Eq) pub enum UiState { Idle, Loading, Running { containers: Vec<Container> }, Error { msg: str } }
 
+@derive(Eq) pub enum MachinePhase { Idle, Starting, Failed { msg: str } }
+
+@derive(Copy) pub enum MachineCommand { Start }
+
+pub enum MachineEvent { Started, Failed { message: str } }
+
+@derive(Eq) pub enum SamplePhase { Idle, Starting, Failed { msg: str } }
+
+@derive(Copy) pub enum SampleCommand { Run }
+
+pub enum SampleEvent { Started, Failed { message: str } }
+
 @derive(Copy, Eq) pub enum TrayStatus { Idle, Offline, Online { running: u64, total: u64 } }
 
-@derive(Eq) pub enum ViewMode { None, Logs { id: str, text: str }, Inspect { id: str, text: str }, Metrics { id: str, text: str }, Images { text: str }, Resources { text: str } }
+@derive(Copy, Eq, Show) pub enum Section { Containers, Images, Pods, Volumes, Networks }
+
+@derive(Copy, Eq, Show) pub enum InspectorTab { Details, Logs, Inspect, Metrics }
+
+@derive(Copy, Eq, Show) pub enum ActionVerb { Start, Stop, Restart, Remove }
 
 @derive(Copy, Eq) pub enum SortKey { Name, State, Image }
 @derive(Copy, Eq) pub enum SortDir { Asc, Desc }
@@ -35,7 +51,7 @@ pub struct FilterSort {
     sort_dir: str = "Asc"
 }
 
-@derive(Eq) pub enum ExecPhase { Starting, Active, Exiting, Exited, Failed }
+@derive(Copy, Eq) pub enum ExecPhase { Starting, Active, Exiting, Exited, Failed }
 
 pub enum TerminalCommand {
     Open { session: u64, container_id: str, container_name: str, rows: u64, cols: u64 }
@@ -81,26 +97,224 @@ pub struct ExecSession {
     detach_policy: str
 }
 
-pub struct AppState {
-    state: UiState = UiState.Idle
-    selected: str = ""
-    last_updated: str = ""
-    action_error: str = ""
-    working: str = ""
-    last_action: str = ""
-    confirm_remove: str = ""
-    refresh_token: u64 = 0u64
-    tray: TrayStatus = TrayStatus.Idle
-    view_mode: ViewMode = ViewMode.None
-    filter: FilterSort = FilterSort {}
-    config_loaded: bool = false
-    exec: Option<ExecSession> = .None
-    exec_seq: u64 = 0u64
-    exec_poll_active: bool = false
-    exec_commands: Option<std.sync.Sink<TerminalCommand>> = .None
-    exec_events: Option<std.sync.Channel<TerminalEvent>> = .None
+pub struct PendingAction {
+    pub id: str
+    pub verb: ActionVerb
 }
 
-pub enum Msg { Refresh, Tick, Select { id: str }, Start { id: str }, Stop { id: str }, Restart { id: str }, Remove { id: str }, ConfirmRemove { id: str }, CancelRemove, ViewLogs { id: str }, Inspect { id: str }, ViewMetrics { id: str }, CloseView, StartMachine, RunSample, FilterChange { change: ui.FieldChange }, SetStateFilter { f: StateFilter }, SetSortKey { key: SortKey }, ToggleSortDir, ClearFilter, ViewImages, ViewPods, ViewVolumes, ViewNetworks, ExecOpen { id: str, name: str }, ExecClose, ExecPoll, ExecPaste, ExecToggleMirror, TerminalInput { input: TermInput } }
+pub enum Mode {
+    Browse
+    Inspect { id: str, name: str, tab: InspectorTab, text: str }
+    Exec { session: ExecSession }
+    ConfirmRemove { id: str, name: str }
+}
 
-const THEME: ui.tokens.Theme = ui.tokens.Theme.Dark
+pub struct PaletteState {
+    pub query_field: ui.TextField = ui.TextField {}
+    pub selected: u64 = 0u64
+}
+
+pub enum Overlay {
+    None
+    RowMenu { id: str }
+    Palette { state: PaletteState }
+}
+
+@derive(Copy, Eq, Show) pub enum PaletteKind { Action, Container, Section, Preference }
+
+@derive(Copy, Eq, Show) pub enum PaletteAction {
+    Refresh
+    Section { section: Section }
+    ToggleTheme
+    ToggleMotion
+    Inspector { tab: InspectorTab }
+    Exec
+    Verb { verb: ActionVerb }
+}
+
+pub struct PaletteCommand {
+    pub kind: PaletteKind
+    pub label: str
+    pub id: str
+    pub name: str
+    pub action: PaletteAction
+}
+
+pub struct AppState {
+    state: UiState = UiState.Idle
+    refreshing: bool = false
+    last_updated: str = ""
+    action_error: str = ""
+    last_action: str = ""
+    refresh_token: u64 = 0u64
+    tray: TrayStatus = TrayStatus.Idle
+    filter: FilterSort = FilterSort {}
+    config_loaded: bool = false
+    mode: Mode = Mode.Browse
+    overlay: Overlay = Overlay.None
+    chrome_rect: Option<ChromeRect> = Option.None
+    section: Section = Section.Containers
+    section_text: str = ""
+    section_loaded: bool = false
+    pending: Option<PendingAction> = Option.None
+    theme_mode: ThemeMode = ThemeMode.Dark
+    reduced_motion: bool = false
+    exec_seq: u64 = 0u64
+    exec_poll_active: bool = false
+    exec_commands: Option<std.sync.Sink<TerminalCommand>> = Option.None
+    exec_events: Option<std.sync.Channel<TerminalEvent>> = Option.None
+    machine: MachinePhase = MachinePhase.Idle
+    machine_commands: Option<std.sync.Sink<MachineCommand>> = Option.None
+    machine_events: Option<std.sync.Channel<MachineEvent>> = Option.None
+    sample: SamplePhase = SamplePhase.Idle
+    sample_commands: Option<std.sync.Sink<SampleCommand>> = Option.None
+    sample_events: Option<std.sync.Channel<SampleEvent>> = Option.None
+}
+
+pub enum Msg {
+    Refresh
+    Tick
+    SelectSection { section: Section }
+    ToggleTheme
+    ToggleMotion
+    OpenRowMenu { id: str }
+    OverlayClose
+    PaletteOpen
+    PaletteClose
+    PaletteChange { change: ui.FieldChange }
+    PaletteMove { delta: i64 }
+    PaletteRun
+    PaletteRunAt { index: u64 }
+    OpenInspector { id: str, tab: InspectorTab }
+    InspectorTab { tab: InspectorTab }
+    CloseInspector
+    Start { id: str }
+    Stop { id: str }
+    Restart { id: str }
+    Remove { id: str }
+    ConfirmRemove { id: str }
+    CancelRemove
+    ActionFinish { id: str, verb: ActionVerb }
+    StartMachine
+    MachinePoll
+    RunSample
+    SamplePoll
+    FilterChange { change: ui.FieldChange }
+    SetStateFilter { f: StateFilter }
+    SetSortKey { key: SortKey }
+    ToggleSortDir
+    ClearFilter
+    ExecOpen { id: str, name: str }
+    ExecClose
+    ExecPoll
+    ExecPaste
+    ExecToggleMirror
+    TerminalInput { input: TermInput }
+}
+
+pub fn section_label(section: Section) -> str {
+    match section {
+        Section.Containers => "Containers"
+        Section.Images => "Images"
+        Section.Pods => "Pods"
+        Section.Volumes => "Volumes"
+        Section.Networks => "Networks"
+    }
+}
+
+pub fn section_key(section: Section) -> str {
+    match section {
+        Section.Containers => "containers"
+        Section.Images => "images"
+        Section.Pods => "pods"
+        Section.Volumes => "volumes"
+        Section.Networks => "networks"
+    }
+}
+
+pub fn inspector_tab_index(tab: InspectorTab) -> u64 {
+    match tab {
+        InspectorTab.Details => 0u64
+        InspectorTab.Logs => 1u64
+        InspectorTab.Inspect => 2u64
+        InspectorTab.Metrics => 3u64
+    }
+}
+
+pub fn inspector_tab_from_index(ix: u64) -> InspectorTab {
+    match ix {
+        1u64 => InspectorTab.Logs
+        2u64 => InspectorTab.Inspect
+        3u64 => InspectorTab.Metrics
+        _ => InspectorTab.Details
+    }
+}
+
+pub fn action_verb_label(verb: ActionVerb) -> str {
+    match verb {
+        ActionVerb.Start => "Start"
+        ActionVerb.Stop => "Stop"
+        ActionVerb.Restart => "Restart"
+        ActionVerb.Remove => "Remove"
+    }
+}
+
+pub fn optimistic_verb_label(verb: ActionVerb) -> str {
+    match verb {
+        ActionVerb.Start => "starting"
+        ActionVerb.Stop => "stopping"
+        ActionVerb.Restart => "restarting"
+        ActionVerb.Remove => "removing"
+    }
+}
+
+pub fn optimistic_action_label(verb: ActionVerb) -> str {
+    match verb {
+        ActionVerb.Start => "Starting…"
+        ActionVerb.Stop => "Stopping…"
+        ActionVerb.Restart => "Restarting…"
+        ActionVerb.Remove => "Removing…"
+    }
+}
+
+pub fn action_valid_for_state(verb: ActionVerb, state: str) -> bool {
+    match verb {
+        ActionVerb.Start => state != "running"
+        ActionVerb.Stop => state == "running"
+        ActionVerb.Restart => state == "running" || state == "exited" || state == "paused"
+        ActionVerb.Remove => true
+    }
+}
+
+pub fn primary_verb_for_state(state: str) -> ActionVerb {
+    if state == "running" { ActionVerb.Stop } else { ActionVerb.Start }
+}
+
+pub fn exec_available(state: str) -> bool {
+    state == "running"
+}
+
+pub fn active_pending_verb(pending: Option<PendingAction>, id: str) -> Option<ActionVerb> {
+    match pending {
+        .Some(p) => if p.id == id { .Some(p.verb) } else { .None }
+        .None => .None
+    }
+}
+
+pub fn event_verb_label(verb: ActionVerb) -> str {
+    match verb {
+        ActionVerb.Start => "start"
+        ActionVerb.Stop => "stop"
+        ActionVerb.Restart => "restart"
+        ActionVerb.Remove => "rm"
+    }
+}
+
+pub fn action_done_label(verb: ActionVerb) -> str {
+    match verb {
+        ActionVerb.Start => "started"
+        ActionVerb.Stop => "stopped"
+        ActionVerb.Restart => "restarted"
+        ActionVerb.Remove => "removed"
+    }
+}

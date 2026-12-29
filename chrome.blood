@@ -1,0 +1,82 @@
+namespace app
+
+/// Unobscured content rectangle reported by the native window host, in top-left logical points.
+@derive(Copy, Eq, Show)
+pub struct ChromeRect {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// Edge clearance around native window chrome, in logical points.
+@derive(Copy, Eq, Show)
+pub struct ChromeInsets {
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub right: f32 = 0.0
+    pub bottom: f32 = 0.0
+}
+
+extern service ChromeSys {
+    /// Writes `[x, y, w, h]` for the unobscured content rect and returns `1` on success.
+    fn content_rect(mut out: [f32]) -> i32 = "bloodpod_chrome_content_rect"
+}
+
+/// Reads the current window's unobscured content rect from the native host.
+fn query_chrome_rect() -> Option<ChromeRect> needs { ChromeSys } {
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    if ChromeSys.content_rect(mut out) != 1 {
+        return Option.None
+    }
+    Option.Some {
+        value: ChromeRect { x: out[0u64], y: out[1u64], w: out[2u64], h: out[3u64] }
+    }
+}
+
+/// Converts a host content rect into edge insets, clamping malformed geometry to a safe zero inset.
+@budget(max_heap_allocs: 0)
+pub fn chrome_insets(viewport_w: f32, viewport_h: f32, rect: Option<ChromeRect>) -> ChromeInsets {
+    if !std.f32.is_finite(viewport_w) || !std.f32.is_finite(viewport_h) {
+        return ChromeInsets {}
+    }
+    let vw: f32 = ui.nonneg_f32(viewport_w)
+    let vh: f32 = ui.nonneg_f32(viewport_h)
+    if vw <= 0.0 || vh <= 0.0 {
+        return ChromeInsets {}
+    }
+    let .Some(r) = rect else {
+        return ChromeInsets {}
+    }
+    if !std.f32.is_finite(r.x) || !std.f32.is_finite(r.y) || !std.f32.is_finite(r.w) || !std.f32.is_finite(r.h) {
+        return ChromeInsets {}
+    }
+    let rw: f32 = ui.nonneg_f32(r.w)
+    let rh: f32 = ui.nonneg_f32(r.h)
+    if rw <= 0.0 || rh <= 0.0 {
+        return ChromeInsets {}
+    }
+    let rx: f32 = ui.nonneg_f32(r.x)
+    let ry: f32 = ui.nonneg_f32(r.y)
+    let x0: f32 = if rx > vw { vw } else { rx }
+    let y0: f32 = if ry > vh { vh } else { ry }
+    let x1_raw: f32 = rx + rw
+    let y1_raw: f32 = ry + rh
+    let x1: f32 = if x1_raw > vw { vw } else if x1_raw < x0 { x0 } else { x1_raw }
+    let y1: f32 = if y1_raw > vh { vh } else if y1_raw < y0 { y0 } else { y1_raw }
+    if !(x1 > x0 && y1 > y0) {
+        return ChromeInsets {}
+    }
+    ChromeInsets { left: x0, top: y0, right: vw - x1, bottom: vh - y1 }
+}
+
+/// Converts chrome insets into an outer padding that keeps content clear of native window chrome.
+@budget(max_heap_allocs: 0)
+pub fn ChromeInsets.to_insets(insets: ChromeInsets) -> ui.Insets {
+    ui.Insets {
+        left: insets.left
+        top: insets.top
+        right: insets.right
+        bottom: insets.bottom
+    }
+}
