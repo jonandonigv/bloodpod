@@ -14,6 +14,7 @@ A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 - Empty, loading, error, and no-match states each offer one primary action.
 - Cmd-K / Ctrl-K command palette covering every container action, Refresh, sidebar sections, theme toggle, and reduced-motion toggle.
 - Dark and light themes from semantic `tokens.blood` design tokens (three type sizes, radii, 4/8/12/16/24 spacing), ~150 ms transitions, reduced-motion snapping, and WCAG AA text contrast.
+- Native window chrome clearance: the shell and overlays stay below the macOS titlebar/traffic lights and clear the notch in fullscreen; the reserved chrome strip remains draggable and native controls keep receiving clicks.
 - Filter (text + state facet) and sort (name/state/image, asc/desc) persisted to `~/.bloodpod.conf`.
 - Auto-refresh every 5s without blanking the list on periodic refresh.
 - macOS menu bar status item: online/offline dot, running container count, Show and Quit actions.
@@ -48,12 +49,13 @@ Run the full local gate with `scripts/verify.sh` (it runs `blood check`, `blood 
 
 - `tokens.blood` — `ThemeMode`, semantic `DesignTokens` for dark/light themes, spacing/type/radius scales, and motion helpers.
 - `model.blood` — container/domain models, `Section`, `InspectorTab`, `ActionVerb`, `PendingAction`, `Mode`, `Overlay`, `PaletteCommand`, `Msg`, `AppState`.
+- `chrome.blood` — host chrome rect/insets types and pure edge-inset conversion; `chrome_mac.m`/`chrome_linux.c` report the native unobscured content rect.
 - `data.blood` — Podman CLI wrappers, filtering/sorting, section loading, palette command builder, refresh validation helpers.
 - `view.blood` — `draw`, sidebar, toolbar, rows, inspector, exec panel, dialogs, row menu, and palette.
 - `update.blood` — `on`, optimistic actions, refresh, section/inspector/palette/theme handlers, and exec helpers.
-- `main.blood` — `main` and window loop updating window theme/motion spec each turn.
+- `main.blood` — `main` and window loop updating window theme/motion spec and host chrome geometry each draw.
 - `app_tests.blood` — pure-function tests.
-- `view_tests.blood` — headless visual regression tests (layout, contrast, palette, empty states, invariance), visual baseline comparisons, and the end-to-end Exec path test.
+- `view_tests.blood` — headless visual regression tests (layout, contrast, palette, empty states, invariance, chrome clearance, fullscreen reflow), visual baseline comparisons, and the end-to-end Exec path test.
 - `docs/visual-baseline/` — committed headless scene baselines compared by tests; update intentionally with `scripts/update-visual-baseline.sh`.
 - `scripts/verify.sh` — local check/lint/test/build summary script.
 - `docs/research/features.md` — feature roadmap and status.

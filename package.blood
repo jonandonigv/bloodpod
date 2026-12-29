@@ -11,13 +11,13 @@ Package {
         Dep { name: "vt", source: .Blood, caps: [.Env] }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["bloodpod_tray_*"]
+        symbols: ["bloodpod_tray_*", "bloodpod_chrome_*"]
         macos: Link {
-            c_sources: ["tray_mac.m"]
+            c_sources: ["tray_mac.m", "chrome_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["AppKit"]
         }
-        linux: Link { c_sources: ["tray_linux.c"] }
+        linux: Link { c_sources: ["tray_linux.c", "chrome_linux.c"] }
     } }
     grants: [
         Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

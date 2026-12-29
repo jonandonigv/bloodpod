@@ -780,8 +780,11 @@ fn draw_palette(state: PaletteState, s: AppState, t: DesignTokens, anim: ui.Tran
 fn draw(s: AppState, mut v: ui.View<Msg>) {
     let t = tokens_for(s.theme_mode)
     let anim = transition_for(is_reduced_motion(s))
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let chrome: ChromeInsets = chrome_insets(vw, vh, s.chrome_rect)
     let root_st = v.style(ui.Style { bg: .Some(t.bg), transition: anim })
-    v.stack("root", ui.Box { style: root_st, w: .Fill, h: .Fill }, |mut v| {
+    v.stack("root", ui.Box { style: root_st, w: .Fill, h: .Fill, pad: chrome.to_insets() }, |mut v| {
         v.key(.Char { ch: 107u32 }, ui.Mods { cmd: true }, Msg.PaletteOpen)
         v.key(.Char { ch: 107u32 }, ui.Mods { ctrl: true }, Msg.PaletteOpen)
         v.row("frame", ui.Box { w: .Fill, h: .Fill }, |mut v| {

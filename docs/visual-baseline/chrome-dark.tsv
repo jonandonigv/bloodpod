@@ -1,0 +1,73 @@
+Stack	0,0,76000,52000	bg=#111113ff	fg=-	border=-	
+Row	0,3200,76000,48800	bg=-	fg=-	border=-	
+Col	0,3200,15200,48800	bg=#0d0d0fff	fg=-	border=-	
+Col	800,4000,13600,18800	bg=-	fg=-	border=-	
+Row	800,4000,13600,2400	bg=-	fg=-	border=-	
+Text	800,4215,6892,1969	bg=-	fg=#f4f4f5ff	border=-	bloodpod
+Row	8492,4323,5146,1754	bg=#173121ff	fg=-	border=-	
+Text	8992,4523,4146,1354	bg=-	fg=#86d99aff	border=-	running
+Col	800,7200,13600,15600	bg=-	fg=-	border=-	
+Button	800,7200,13600,2800	bg=#1e2a44ff	fg=#f4f4f5ff	border=-	Containers
+Button	800,10400,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Images
+Button	800,13600,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Pods
+Button	800,16800,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Volumes
+Button	800,20000,13600,2800	bg=#00000000	fg=#b4b4beff	border=-	Networks
+Spacer	800,23600,13600,18300	bg=-	fg=-	border=-	
+Col	800,42700,13600,8500	bg=-	fg=-	border=-	
+Col	800,42700,13600,100	bg=#34343cff	fg=-	border=-	
+Button	800,43200,13600,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	Theme: Dark
+Button	800,46000,13600,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	Motion: Full
+Button	800,48800,13600,2400	bg=#18181cff	fg=#f4f4f5ff	border=#34343cff	Commands (Cmd-K)
+Col	15200,3200,60800,48800	bg=#111113ff	fg=-	border=-	
+Col	16000,4000,59200,47200	bg=-	fg=-	border=-	
+Row	16000,4000,59200,2400	bg=-	fg=-	border=-	
+Text	16000,4215,8615,1969	bg=-	fg=#f4f4f5ff	border=-	Containers
+Text	25415,4523,7108,1354	bg=-	fg=#b4b4beff	border=-	3 containers
+Spacer	33323,5200,41877,0	bg=-	fg=-	border=-	
+Col	16000,7200,59200,6000	bg=-	fg=-	border=-	
+Row	16000,7200,59200,2600	bg=-	fg=-	border=-	
+Button	16000,7300,5746,2400	bg=#18181cff	fg=#f4f4f5ff	border=#34343cff	Refresh
+Text	22546,7823,10069,1354	bg=-	fg=#b4b4beff	border=-	Auto-refresh · 5s
+Spacer	33415,8500,41785,0	bg=-	fg=-	border=-	
+Row	16000,10200,59200,3000	bg=-	fg=-	border=-	
+Button	16000,10300,14000,2800	bg=#111113ff	fg=#f4f4f5ff	border=#34343cff	Filter
+Row	30400,10300,23200,2800	bg=-	fg=-	border=-	
+Button	30400,10300,5500,2800	bg=#1e2a44ff	fg=#f4f4f5ff	border=-	All
+Button	36300,10300,5500,2800	bg=#00000000	fg=#b4b4beff	border=-	Running
+Button	42200,10300,5500,2800	bg=#00000000	fg=#b4b4beff	border=-	Exited
+Button	48100,10300,5500,2800	bg=#00000000	fg=#b4b4beff	border=-	Created
+Row	54000,10300,12800,2800	bg=-	fg=-	border=-	
+Button	54000,10300,4000,2800	bg=#1e2a44ff	fg=#f4f4f5ff	border=-	Name
+Button	58400,10300,4000,2800	bg=#00000000	fg=#b4b4beff	border=-	State
+Button	62800,10300,4000,2800	bg=#00000000	fg=#b4b4beff	border=-	Image
+Button	67200,10500,2192,2400	bg=#18181cff	fg=#f4f4f5ff	border=#34343cff	↑
+Button	69792,10500,4562,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	Clear
+Scroll	16000,14000,59200,37200	bg=-	fg=-	border=-	
+Row	16000,14000,59200,3200	bg=#18181cff	fg=-	border=#34343cff	
+Col	16800,14046,43292,3108	bg=-	fg=-	border=-	
+Row	16800,14046,43292,1754	bg=-	fg=-	border=-	
+Text	16800,14123,3500,1600	bg=-	fg=#f4f4f5ff	border=-	ctr-0
+Row	21100,14046,5146,1754	bg=#173121ff	fg=-	border=-	
+Text	21600,14246,4146,1354	bg=-	fg=#86d99aff	border=-	running
+Text	16800,15800,26062,1354	bg=-	fg=#b4b4beff	border=-	docker.io/library/demo:latest · 8080->80/tcp
+Button	60892,14400,3969,2400	bg=#18181cff	fg=#f4f4f5ff	border=#34343cff	Stop
+Button	65662,14400,3969,2400	bg=#18181cff	fg=#f4f4f5ff	border=#34343cff	Exec
+Button	70431,14400,3969,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	More
+Row	16000,17600,59200,3200	bg=#18181cff	fg=-	border=#34343cff	
+Col	16800,17646,47469,3108	bg=-	fg=-	border=-	
+Row	16800,17646,47469,1754	bg=-	fg=-	border=-	
+Text	16800,17723,3500,1600	bg=-	fg=#f4f4f5ff	border=-	ctr-1
+Row	21100,17646,4554,1754	bg=#3a1b1bff	fg=-	border=-	
+Text	21600,17846,3554,1354	bg=-	fg=#ff9b93ff	border=-	exited
+Text	16800,19400,17177,1354	bg=-	fg=#b4b4beff	border=-	docker.io/library/demo:latest
+Button	65069,18000,4562,2400	bg=#2563ebff	fg=#ffffffff	border=#2563ebff	Start
+Button	70431,18000,3969,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	More
+Row	16000,21200,59200,3200	bg=#18181cff	fg=-	border=#34343cff	
+Col	16800,21246,47469,3108	bg=-	fg=-	border=-	
+Row	16800,21246,47469,1754	bg=-	fg=-	border=-	
+Text	16800,21323,3500,1600	bg=-	fg=#f4f4f5ff	border=-	ctr-2
+Row	21100,21246,5146,1754	bg=#24242aff	fg=-	border=-	
+Text	21600,21446,4146,1354	bg=-	fg=#b4b4beff	border=-	created
+Text	16800,23000,26062,1354	bg=-	fg=#b4b4beff	border=-	docker.io/library/demo:latest · 8080->80/tcp
+Button	65069,21600,4562,2400	bg=#2563ebff	fg=#ffffffff	border=#2563ebff	Start
+Button	70431,21600,3969,2400	bg=#00000000	fg=#f4f4f5ff	border=#34343cff	More
