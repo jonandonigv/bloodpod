@@ -20,6 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `scripts/verify.sh` for a short local check/lint/test/build summary.
 
 ### Fixed
+- "Start Podman machine" now actually starts the stopped Podman machine through a cancellable background worker, with busy and retry states plus explicit guidance for no machine, missing Podman, and non-macOS hosts.
 - Restored a visible Exec row action for running containers after the overhaul moved the embedded terminal behind the overflow menu. The overflow menu and Cmd-K palette remain available.
 - Window controls no longer overlap the sidebar brand row or top-right header badges: the root shell applies host-reported chrome insets, overlays stay inside the safe area, and the reserved strip remains draggable with native control clicks intact. Fullscreen and minimum-size layouts reflow without changing the rest of the UI.
 
