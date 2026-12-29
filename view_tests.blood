@@ -39,8 +39,12 @@ fn vt_draw(x: vt_View, mut v: ui.View<Msg>) {
 }
 
 fn vt_render(move s: AppState, theme: ui.tokens.Theme) -> ui.Scene<Msg> {
+    vt_render_size(move s, theme, 760.0, 520.0)
+}
+
+fn vt_render_size(move s: AppState, theme: ui.tokens.Theme, w_pt: f32, h_pt: f32) -> ui.Scene<Msg> {
     let x = vt_View { app: s }
-    let w = ui.Scene.open<Msg>(512u64, 760.0, 520.0)
+    let w = ui.Scene.open<Msg>(512u64, w_pt, h_pt)
     w.prefer(.Instant)
     let sh = ui.Window.headless(theme)
     let _ = w.step_with(x, mut sh, ui.OutlineText {}, vt_draw)
@@ -100,6 +104,95 @@ fn vt_main() -> ui.Id { vt_root().child("frame").child("main") }
 fn vt_sidebar() -> ui.Id { vt_root().child("frame").child("sidebar") }
 fn vt_list() -> ui.Id { vt_main().child("containers_view").child("container_list") }
 fn vt_row(id: str) -> ui.Id { vt_list().child("row_${id}") }
+
+fn vt_rect(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(ix) = w.slab.shown.find(id) else {
+        assert false
+        return ui.Rect.zero()
+    }
+    w.slab.shown.presented[ix]
+}
+
+test "chrome inset clears brand header rows and overlays and reflows in fullscreen" {
+    let chrome_rect = ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 }
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.chrome_rect = Option.Some { value: chrome_rect }
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let brand = vt_sidebar().child("sidebar_top").child("brand")
+    let title = brand.child("app_title")
+    let badge = brand.child("app_status")
+    let header = vt_main().child("containers_view").child("containers_header")
+    assert vt_rect(w, brand).y == 40.0
+    assert vt_rect(w, title).y >= 32.0
+    assert vt_rect(w, badge).y >= 32.0
+    assert vt_rect(w, header).y == 40.0
+    assert vt_rect(w, brand).right() <= SIDEBAR_W - SPACE_8
+    assert vt_rect(w, title).right() <= vt_rect(w, badge).x
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let min_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    min_state.chrome_rect = Option.Some { value: chrome_rect }
+    let wm = vt_render_size(move min_state, ui.tokens.Theme.Dark, 640.0, 420.0)
+    let min_brand = vt_rect(wm, brand)
+    let min_title = vt_rect(wm, title)
+    let min_badge = vt_rect(wm, badge)
+    assert min_brand.y == 40.0
+    assert min_title.right() <= min_badge.x
+    assert min_badge.right() <= SIDEBAR_W - SPACE_8
+    assert vt_rect(wm, header).y == 40.0
+
+    let full_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    full_state.chrome_rect = Option.Some { value: ChromeRect { x: 0.0, y: 0.0, w: 760.0, h: 520.0 } }
+    let wf = vt_render(move full_state, ui.tokens.Theme.Dark)
+    assert vt_rect(wf, brand).y == 8.0
+    assert vt_rect(wf, header).y == 8.0
+}
+
+test "edge-aware chrome insets stay inside the safe area for shell and overlays" {
+    let rect = ChromeRect { x: 12.0, y: 34.0, w: 736.0, h: 460.0 }
+    let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    s.chrome_rect = Option.Some { value: rect }
+    s.last_action = "stopped"
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let sidebar = vt_rect(w, vt_sidebar())
+    let header = vt_main().child("containers_view").child("containers_header")
+    let last_action = header.child("last_action")
+    assert sidebar.x == 12.0 && sidebar.y == 34.0
+    assert sidebar.right() == 164.0 && sidebar.bottom() == 494.0
+    assert vt_rect(w, vt_sidebar().child("sidebar_top").child("brand")).x == 20.0
+    assert vt_rect(w, header).x == 172.0
+    assert vt_rect(w, header).y == 42.0
+    assert vt_rect(w, last_action).right() <= 760.0 - 12.0 - 8.0
+
+    let palette_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    palette_state.chrome_rect = Option.Some { value: rect }
+    palette_state.overlay = Overlay.Palette { state: PaletteState {} }
+    let wp = vt_render(move palette_state, ui.tokens.Theme.Dark)
+    let palette = vt_root().child("palette")
+    let palette_panel = palette.child("frame").child("middle").child("panel")
+    assert vt_rect(wp, palette).x == 12.0 && vt_rect(wp, palette).y == 34.0
+    assert vt_rect(wp, palette).w == 736.0 && vt_rect(wp, palette).h == 460.0
+    assert vt_rect(wp, palette_panel).y >= 34.0
+    assert vt_rect(wp, palette_panel).right() <= 748.0
+
+    let menu_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    menu_state.chrome_rect = Option.Some { value: rect }
+    menu_state.overlay = Overlay.RowMenu { id: "cid-0" }
+    let wmn = vt_render(move menu_state, ui.tokens.Theme.Dark)
+    let menu_panel = vt_root().child("row_menu").child("frame").child("middle").child("panel")
+    assert vt_rect(wmn, menu_panel).y >= 34.0
+    assert vt_rect(wmn, menu_panel).right() <= 748.0
+
+    let dialog_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
+    dialog_state.chrome_rect = Option.Some { value: rect }
+    dialog_state.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    let wd = vt_render(move dialog_state, ui.tokens.Theme.Dark)
+    let dialog = vt_root().child("confirm_remove_dialog")
+    let dialog_panel = dialog.child("center").child("middle").child("panel")
+    assert vt_rect(wd, dialog).y == 34.0 && vt_rect(wd, dialog).h == 460.0
+    assert vt_rect(wd, dialog_panel).y >= 34.0
+    assert vt_rect(wd, dialog_panel).bottom() <= 494.0
+}
 
 fn vt_count_rule(fs: Vec<ui.LayoutFinding>, want: ui.LayoutRule) -> u64 {
     let n: u64 = 0u64
@@ -939,6 +1032,12 @@ fn vt_visual_snapshot(name: str) -> str {
         let w = vt_render(move s, ui.tokens.Theme.Dark)
         return vt_scene_snapshot(w)
     }
+    if name == "chrome-dark" {
+        let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
+        s.chrome_rect = Option.Some { value: ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 } }
+        let w = vt_render(move s, ui.tokens.Theme.Dark)
+        return vt_scene_snapshot(w)
+    }
     assert false
     ""
 }
@@ -946,7 +1045,7 @@ fn vt_visual_snapshot(name: str) -> str {
 test "visual regression baselines match approved snapshots" {
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv } {
         let update: bool = (std.sys.Env.var("BLOODPOD_UPDATE_VISUAL_BASELINE") ?? "") == "1"
-        let scene_names = ["browse-dark", "browse-light", "row-menu-dark", "exec-dark", "palette-dark"]
+        let scene_names = ["browse-dark", "browse-light", "row-menu-dark", "exec-dark", "palette-dark", "chrome-dark"]
         for name in scene_names {
             let actual: str = vt_visual_snapshot(name)
             let path: str = "docs/visual-baseline/${name}.tsv"

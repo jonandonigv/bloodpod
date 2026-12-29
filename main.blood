@@ -3,7 +3,7 @@ namespace app
 fn run_ui_loop(
     mut r: ui.app.Runner<ui.app.Main, Msg>,
     mut s: AppState,
-) -> u8 needs { ui.WindowHost, std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+) -> u8 needs { ui.WindowHost, std.sys.Host, std.sys.Process, std.sys.Clock, TraySys, ChromeSys } {
     let opened = false
     let tray_ready: bool = false
     let clean: bool = true
@@ -59,6 +59,7 @@ fn run_ui_loop(
                     let leased = r.take_slot(slot)
                     if move leased is .Some(lw) {
                         defer r.restore_slot(slot, move lw)
+                        s.chrome_rect = query_chrome_rect()
                         draw(s, mut lw.session.scene.draft)
                     }
                     pump = r.after_draw()
@@ -97,6 +98,7 @@ fn run_app() -> u8 needs {
     pty.PtySys,
     std.os.Libc,
     TraySys,
+    ChromeSys,
 } {
     let commands_ch: std.sync.Channel<TerminalCommand> = std.sync.Channel.new<TerminalCommand>(0u64)
     let commands_sink: std.sync.Sink<TerminalCommand> = commands_ch.sink()
@@ -127,7 +129,7 @@ fn run_app() -> u8 needs {
 }
 
 pub fn main() -> u8 {
-    provide { TraySys, ui.WindowHost, std.sys.Host } {
+    provide { TraySys, ChromeSys, ui.WindowHost, std.sys.Host } {
         provide { std.sys.SystemProcess, pty.PtySys, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
             run_app()
         }

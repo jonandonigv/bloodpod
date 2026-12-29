@@ -1,5 +1,29 @@
 namespace app
 
+test "chrome_insets converts host content rect into edge padding and clamps malformed input" {
+    let mac = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 } })
+    assert mac.left == 0.0 && mac.top == 32.0 && mac.right == 0.0 && mac.bottom == 0.0
+
+    let edges = chrome_insets(800.0, 600.0, Option.Some { value: ChromeRect { x: 12.0, y: 34.0, w: 760.0, h: 540.0 } })
+    assert edges.left == 12.0 && edges.top == 34.0 && edges.right == 28.0 && edges.bottom == 26.0
+    assert edges.to_insets() == ui.Insets { left: 12.0, top: 34.0, right: 28.0, bottom: 26.0 }
+
+    let full = chrome_insets(1920.0, 1080.0, Option.Some { value: ChromeRect { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 } })
+    assert full == ChromeInsets {}
+    assert chrome_insets(760.0, 520.0, Option.None) == ChromeInsets {}
+    assert chrome_insets(0.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 32.0, w: 760.0, h: 488.0 } }) == ChromeInsets {}
+
+    let clamped = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: -10.0, y: 40.0, w: 900.0, h: 600.0 } })
+    assert clamped.left == 0.0 && clamped.top == 40.0 && clamped.right == 0.0 && clamped.bottom == 0.0
+
+    let tiny = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 520.0, w: 1.0, h: 1.0 } })
+    assert tiny == ChromeInsets {}
+    let bad = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: std.f32.NAN, y: 32.0, w: 760.0, h: 488.0 } })
+    assert bad == ChromeInsets {}
+    let huge = chrome_insets(760.0, 520.0, Option.Some { value: ChromeRect { x: 0.0, y: 0.0, w: std.f32.INFINITY, h: std.f32.INFINITY } })
+    assert huge == ChromeInsets {}
+}
+
 test "ports_label empty" {
     let ports: Vec<Port> = Vec.new()
     assert ports_label(ports) == ""

@@ -139,6 +139,7 @@ pub struct AppState {
     config_loaded: bool = false
     mode: Mode = Mode.Browse
     overlay: Overlay = Overlay.None
+    chrome_rect: Option<ChromeRect> = Option.None
     section: Section = Section.Containers
     section_text: str = ""
     section_loaded: bool = false
