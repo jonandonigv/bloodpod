@@ -14,12 +14,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Cmd-K / Ctrl-K command palette covering every container action, Refresh, every sidebar section, theme toggle, and reduced-motion toggle, with case-insensitive filtering and arrow/enter/escape navigation.
 - Optimistic Start/Stop/Restart/Remove with pending row feedback and confirmation dialog for Remove.
 - Headless visual regression suite in `view_tests.blood` covering layout, contrast, overlays, empty states, palette routing, optimistic/refresh helpers, and token invariants.
-- Committed headless visual baseline for browse, row menu, Exec, and palette scenes in `docs/visual-baseline/`, compared exactly by tests and refreshable via `scripts/update-visual-baseline.sh`.
+- Committed headless visual baselines for browse (dark/light, plus a native-chrome inset scene), row menu, Exec, and palette in `docs/visual-baseline/`, compared exactly by tests and refreshable via `scripts/update-visual-baseline.sh`.
+- Host-provided window chrome geometry (`chrome.blood`, `chrome_mac.m`, `chrome_linux.c`) converted into edge insets so the shell and overlays stay clear of macOS traffic lights/titlebar/notch while fullscreen reflows to zero inset.
 - End-to-end headless Exec regression test covering running row context, More -> Exec, terminal input routing, and the restored visible Exec action.
 - `scripts/verify.sh` for a short local check/lint/test/build summary.
 
 ### Fixed
 - Restored a visible Exec row action for running containers after the overhaul moved the embedded terminal behind the overflow menu. The overflow menu and Cmd-K palette remain available.
+- Window controls no longer overlap the sidebar brand row or top-right header badges: the root shell applies host-reported chrome insets, overlays stay inside the safe area, and the reserved strip remains draggable with native control clicks intact. Fullscreen and minimum-size layouts reflow without changing the rest of the UI.
 
 ### Changed
 - Replaced independent selection, view-mode, confirmation, and exec state fields with the single `Mode`, `Overlay`, and `pending` fields in `AppState`.

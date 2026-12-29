@@ -86,3 +86,28 @@ The built-app smoke check used a fake `podman` shim for `info`, `ps`, `logs`, `i
 
 The overhaul already had layout and contrast lint checks, but no approved baseline of the rendered scene. The fix adds deterministic headless scene snapshots under `docs/visual-baseline/` for the key screens, compared exactly in `blood test`. Each snapshot records visible node order, kind, rounded presented rectangle, background/foreground/border colors, and visible labels. Update with `scripts/update-visual-baseline.sh` only when an intentional visual change is reviewed.
 
+## Window chrome clearance follow-up
+
+Reported defect: macOS window controls (traffic lights) overlapped the `bloodpod` sidebar brand row and could collide with top-right header badges.
+
+Root cause: the app opens a standard `fullSizeContentView` window with a transparent hidden titlebar, so AppKit lays Blood's content under the titlebar. `ui.app` exposes only screen safe insets, not the window content-layout rect, so the shell had no chrome clearance and the top-right badges had no edge-aware guard.
+
+Fix:
+
+- `chrome_mac.m` reports the AppKit content view's unobscured rect from `contentLayoutRect`, intersected with `safeAreaRect` for the notch, in top-left logical points; `chrome_linux.c` reports unsupported because server-decorated surfaces already exclude chrome.
+- `chrome.blood` converts that host rect to edge-aware `ChromeInsets` and rejects/clamps malformed or non-finite geometry.
+- `main.blood` refreshes the host rect before each draw; `draw` applies it once as root padding, so the sidebar brand row, containers header, inspector/exec content, and all overlays stay inside the safe area while the reserved chrome strip stays empty for AppKit dragging and native control hit testing.
+- Fullscreen reports zero inset and reflows back to the original layout; returning to windowed mode restores clearance. The 152 px sidebar brand/badge still fits at the 640×420 minimum size.
+- No hardcoded titlebar height, traffic-light offset, or platform branch lives in the view.
+
+Verification:
+
+- [x] `blood check`, `blood lint`, `blood test` (42/42), `blood build`, and `scripts/verify.sh`: pass.
+- [x] Pure-inset tests cover macOS top clearance, right/bottom/left edges, fullscreen, clamping, and malformed/NaN/infinity rejection.
+- [x] Headless layout assertions verify brand, title, badge, header, palette, row menu, and confirm dialog stay inside the safe rect at normal and minimum sizes and in fullscreen.
+- [x] `docs/visual-baseline/chrome-dark.tsv` records the 32 px top-inset scene alongside the existing five baselines.
+- [x] Real-window smoke on the built app with the fake Podman shim and temporary `HOME`: traffic lights clear the brand row; dragging the reserved top strip moves the window; clicking the native green control enters fullscreen and reflows the content to the top; exiting fullscreen restores the clearance; opening the command palette keeps its panel inside the safe area.
+- [x] `docs/screenshots/bloodpod.png` recaptured from the fixed 760×520 window.
+
+The native strip keeps AppKit's existing hit testing: no Blood widget occupies it after root padding, so traffic-light clicks reach AppKit and drags in the empty strip move the window (both checked in the real-window smoke). Native tray actions and real container exec sessions remain the only desktop surfaces not automated.
+
