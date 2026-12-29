@@ -554,7 +554,7 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
         Msg.ExecOpen { id, name } => {
             let allowed: bool = match s.state {
                 UiState.Running { containers } => match find_container(containers, id) {
-                    .Some(c) => c.State == "running"
+                    .Some(c) => exec_available(c.State)
                     .None => false
                 }
                 _ => false

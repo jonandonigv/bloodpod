@@ -268,6 +268,10 @@ pub fn primary_verb_for_state(state: str) -> ActionVerb {
     if state == "running" { ActionVerb.Stop } else { ActionVerb.Start }
 }
 
+pub fn exec_available(state: str) -> bool {
+    state == "running"
+}
+
 pub fn active_pending_verb(pending: Option<PendingAction>, id: str) -> Option<ActionVerb> {
     match pending {
         .Some(p) => if p.id == id { .Some(p.verb) } else { .None }

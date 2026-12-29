@@ -8,7 +8,7 @@ A small Podman manager built in Blood (desktop UI via `pkg/ui`).
 
 - Podman liveness + container list (name, state, image, ports, status).
 - Hierarchy-first desktop UI: sidebar sections for Containers, Images, Pods, Volumes, and Networks; Containers toolbar with Refresh, auto-refresh indicator, filter, state facet, sort key, sort direction, and Clear.
-- Progressive-disclosure container rows: compact name/badge/image/ports summary, one contextual Start or Stop action, and an overflow menu for Details, Logs, Inspect, Metrics, Exec (running), Restart, and destructive Remove.
+- Progressive-disclosure container rows: compact name/badge/image/ports summary, one contextual Start or Stop action, a visible Exec action for running containers, and an overflow menu for Details, Logs, Inspect, Metrics, Exec (running), Restart, and destructive Remove.
 - Tabbed inspector for Details, Logs, Inspect, and Metrics, plus the embedded Exec terminal view. One `Mode` state owns Browse, Inspect, Exec, and ConfirmRemove so panels never overlap.
 - Container lifecycle: optimistic Start, Stop, Restart, and confirmed Remove with pending feedback and action results.
 - Empty, loading, error, and no-match states each offer one primary action.
@@ -53,9 +53,11 @@ Run the full local gate with `scripts/verify.sh` (it runs `blood check`, `blood 
 - `update.blood` — `on`, optimistic actions, refresh, section/inspector/palette/theme handlers, and exec helpers.
 - `main.blood` — `main` and window loop updating window theme/motion spec each turn.
 - `app_tests.blood` — pure-function tests.
-- `view_tests.blood` — headless visual regression tests (layout, contrast, palette, empty states, invariance).
+- `view_tests.blood` — headless visual regression tests (layout, contrast, palette, empty states, invariance), visual baseline comparisons, and the end-to-end Exec path test.
+- `docs/visual-baseline/` — committed headless scene baselines compared by tests; update intentionally with `scripts/update-visual-baseline.sh`.
 - `scripts/verify.sh` — local check/lint/test/build summary script.
 - `docs/research/features.md` — feature roadmap and status.
+- `docs/ui-ux-regression-audit.md` — post-overhaul regression pass, cognitive walkthrough, interaction cost, information scent, and smoke results.
 
 ## Status
 

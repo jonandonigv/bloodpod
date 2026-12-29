@@ -513,7 +513,7 @@ fn palette_commands(s: AppState) -> Vec<PaletteCommand> {
                 out.push(PaletteCommand { kind: PaletteKind.Container, label: "Logs ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Logs } })
                 out.push(PaletteCommand { kind: PaletteKind.Container, label: "Inspect ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Inspect } })
                 out.push(PaletteCommand { kind: PaletteKind.Container, label: "Metrics ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Metrics } })
-                if c.State == "running" {
+                if exec_available(c.State) {
                     out.push(PaletteCommand { kind: PaletteKind.Container, label: "Exec ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Exec })
                 }
                 if action_valid_for_state(ActionVerb.Start, c.State) {
