@@ -170,8 +170,8 @@ fn draw_segments(
     })
 }
 
-fn app_state_tone(state: UiState, machine: MachinePhase) -> ui.kit.BadgeTone {
-    if machine is MachinePhase.Starting {
+fn app_state_tone(state: UiState, machine: MachinePhase, sample: SamplePhase) -> ui.kit.BadgeTone {
+    if machine is MachinePhase.Starting || sample is SamplePhase.Starting {
         return ui.kit.BadgeTone.Warn
     }
     match state {
@@ -182,8 +182,8 @@ fn app_state_tone(state: UiState, machine: MachinePhase) -> ui.kit.BadgeTone {
     }
 }
 
-fn app_state_label(state: UiState, machine: MachinePhase) -> str {
-    if machine is MachinePhase.Starting {
+fn app_state_label(state: UiState, machine: MachinePhase, sample: SamplePhase) -> str {
+    if machine is MachinePhase.Starting || sample is SamplePhase.Starting {
         return "starting"
     }
     match state {
@@ -228,7 +228,7 @@ fn draw_sidebar(s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.Vie
             v.row("brand", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
                 let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
                 v.text("app_title", "bloodpod", title_st)
-                draw_badge(mut v, "app_status", app_state_label(s.state, s.machine), app_state_tone(s.state, s.machine), t, anim)
+                draw_badge(mut v, "app_status", app_state_label(s.state, s.machine, s.sample), app_state_tone(s.state, s.machine, s.sample), t, anim)
             })
             v.col("nav", ui.Box { h: .Hug, w: .Fill, gap: SPACE_4 }, |mut v| {
                 let sections = [Section.Containers, Section.Images, Section.Pods, Section.Volumes, Section.Networks]
@@ -454,7 +454,17 @@ fn draw_containers_content(s: AppState, t: DesignTokens, anim: ui.Transition, mu
         }
         UiState.Running { containers } => {
             if containers.is_empty() {
-                draw_empty_state(mut v, "No containers yet", "Podman is running but no containers exist.", "Run sample container", t, anim, Msg.RunSample, false)
+                match s.sample {
+                    SamplePhase.Starting => {
+                        draw_empty_state(mut v, "Running sample container…", "Pulling the sample image and starting the container.", "Starting…", t, anim, Msg.RunSample, true)
+                    }
+                    SamplePhase.Failed { msg } => {
+                        draw_empty_state(mut v, "Couldn't run sample container", msg, "Retry", t, anim, Msg.RunSample, false)
+                    }
+                    SamplePhase.Idle => {
+                        draw_empty_state(mut v, "No containers yet", "Podman is running but no containers exist.", "Run sample container", t, anim, Msg.RunSample, false)
+                    }
+                }
             } else {
                 let visible: Vec<Container> = visible_containers(containers, s.filter)
                 if visible.is_empty() {

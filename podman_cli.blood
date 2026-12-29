@@ -1,0 +1,119 @@
+namespace app
+
+fn podman_missing_binary_message() -> str {
+    "Podman is not installed or not on PATH. Install Podman, or add it to PATH, then try again."
+}
+
+fn podman_process_error_message(err: std.sys.IoError) -> str {
+    match err.kind {
+        std.sys.IoKind.NotFound => podman_missing_binary_message()
+        _ => "Could not run Podman: ${std.text.show(err)}"
+    }
+}
+
+fn exit_ok(status: std.sys.Exit) -> bool {
+    status is std.sys.Exit.Code { code: 0 }
+}
+
+fn podman_failure_detail(out: std.sys.Output) -> str {
+    let err: str = out.stderr.trim()
+    if !err.is_empty() {
+        return err.clone()
+    }
+    let lines: Vec<str> = out.stdout.lines()
+    let i: u64 = lines.len()
+    while i > 0u64 {
+        i -= 1u64
+        let line: str = lines[i].trim()
+        if !line.is_empty() {
+            return line.clone()
+        }
+    }
+    match out.status {
+        .Code { code } => "exited with status ${code}"
+        .Signal { number } => "terminated by signal ${number}"
+        .Unknown => "exited with an unknown status"
+    }
+}
+
+fn podman_command(prefix: [str], args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(prefix[0])
+    for i in 1..prefix.len() {
+        std.sys.arg(mut cmd, prefix[i])
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd
+}
+
+fn run_status_capture(
+    prefix: [str],
+    args: Vec<str>,
+) -> std.Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
+    let cmd = podman_command(prefix, args)
+    let res: std.Result<std.sys.Output, std.sys.IoError> = try {
+        std.Result.Ok(std.sys.Process.run_status(cmd)?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    move res
+}
+
+enum SpawnOutcome {
+    Cancelled
+    Exited { output: std.sys.Output }
+    SpawnFailed { err: std.sys.IoError }
+    WaitFailed { err: std.sys.IoError }
+    CloseFailed { err: std.sys.IoError }
+}
+
+fn run_spawn_capture(
+    prefix: [str],
+    args: Vec<str>,
+    cancel: std.tasks.CancelSource,
+) -> SpawnOutcome needs { std.sys.Process } {
+    let cmd = podman_command(prefix, args)
+    let child_res: std.Result<std.sys.IoChild, std.sys.IoError> = try {
+        std.Result.Ok(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    let child: std.sys.IoChild = match move child_res {
+        .Ok(c) => c,
+        .Err(err) => return SpawnOutcome.SpawnFailed { err },
+    }
+    let finished: bool = false
+    while !finished {
+        if cancel.is_cancelled() {
+            child.abort()
+            return SpawnOutcome.Cancelled
+        }
+        let waited: std.Result<Option<std.sys.Exit>, std.sys.IoError> = try {
+            std.Result.Ok(child.wait_within(10_000_000u64)?)
+        } catch {
+            std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+        }
+        match move waited {
+            .Ok(opt) => {
+                match opt {
+                    .Some(_) => { finished = true }
+                    .None => {}
+                }
+            }
+            .Err(err) => {
+                child.abort()
+                return SpawnOutcome.WaitFailed { err }
+            }
+        }
+    }
+    let close_res: std.Result<std.sys.Output, std.sys.IoError> = try {
+        std.Result.Ok(child.close()?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    match move close_res {
+        .Ok(out) => SpawnOutcome.Exited { output: out },
+        .Err(err) => SpawnOutcome.CloseFailed { err },
+    }
+}

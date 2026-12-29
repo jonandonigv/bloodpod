@@ -315,27 +315,27 @@ test "podman machine decision distinguishes running starting and stopped" {
     assert decide_machine(starting_machines.view_of()) == MachineDecision.AlreadyStarting { name: "podman-machine-default" }
 }
 
-test "podman machine failure detail prefers stderr then last stdout line then exit status" {
+test "podman failure detail prefers stderr then last stdout line then exit status" {
     let with_stderr = std.sys.Output {
         status: std.sys.Exit.Code { code: 125u8 }
         stdout: "ignored"
         stderr: "  Error: VM does not exist  \n"
     }
-    assert machine_failure_detail(with_stderr) == "Error: VM does not exist"
+    assert podman_failure_detail(with_stderr) == "Error: VM does not exist"
 
     let with_stdout = std.sys.Output {
         status: std.sys.Exit.Code { code: 125u8 }
         stdout: "first line\nlast useful line\n\n"
         stderr: "   "
     }
-    assert machine_failure_detail(with_stdout) == "last useful line"
+    assert podman_failure_detail(with_stdout) == "last useful line"
 
     let bare = std.sys.Output {
         status: std.sys.Exit.Code { code: 125u8 }
         stdout: ""
         stderr: ""
     }
-    assert machine_failure_detail(bare) == "exited with status 125"
+    assert podman_failure_detail(bare) == "exited with status 125"
 }
 
 test "podman machine platform explanation only allows macOS" {
@@ -347,8 +347,102 @@ test "podman machine platform explanation only allows macOS" {
     }
 }
 
-test "podman machine process errors distinguish missing binary from other failures" {
-    assert process_error_message(std.sys.IoError { kind: std.sys.IoKind.NotFound, path: "podman" }) == missing_binary_message()
-    let denied = process_error_message(std.sys.IoError { kind: std.sys.IoKind.Denied, path: "/opt/podman" })
+test "podman process errors distinguish missing binary from other failures" {
+    assert podman_process_error_message(std.sys.IoError { kind: std.sys.IoKind.NotFound, path: "podman" }) == podman_missing_binary_message()
+    assert podman_missing_binary_message().contains("not installed")
+    assert podman_missing_binary_message().contains("PATH")
+    let denied = podman_process_error_message(std.sys.IoError { kind: std.sys.IoKind.Denied, path: "/opt/podman" })
     assert denied.contains("Could not run Podman")
+}
+
+test "sample args pin name label image pull policy command and list filter" {
+    let list = sample_list_args()
+    assert list.len() == 6u64
+    assert list[0u64] == "ps"
+    assert list[1u64] == "-a"
+    assert list[2u64] == "--filter"
+    assert list[3u64] == "label=io.bloodpod.sample=true"
+    assert list[4u64] == "--format"
+    assert list[5u64] == "json"
+
+    let create = sample_create_args()
+    assert create.len() == 10u64
+    assert create[0u64] == "run"
+    assert create[1u64] == "-d"
+    assert create[2u64] == "--name"
+    assert create[3u64] == "bloodpod-demo"
+    assert create[4u64] == "--label"
+    assert create[5u64] == "io.bloodpod.sample=true"
+    assert create[6u64] == "--pull=missing"
+    assert create[7u64] == "docker.io/library/alpine:latest"
+    assert create[8u64] == "sleep"
+    assert create[9u64] == "infinity"
+    let has_replace: bool = false
+    for a in create {
+        if a == "--replace" {
+            has_replace = true
+        }
+    }
+    assert !has_replace
+
+    let start = sample_start_args("sample-id")
+    assert start.len() == 2u64
+    assert start[0u64] == "start"
+    assert start[1u64] == "sample-id"
+
+    let remove = sample_remove_args("sample-id")
+    assert remove.len() == 3u64
+    assert remove[0u64] == "rm"
+    assert remove[1u64] == "-f"
+    assert remove[2u64] == "sample-id"
+}
+
+fn test_sample_container(id: str, state: str) -> PodmanContainer {
+    PodmanContainer {
+        Id: id.clone()
+        Names: Vec.new<str>()
+        Image: "docker.io/library/alpine:latest"
+        State: state.clone()
+        Status: ""
+        Ports: Option.None
+    }
+}
+
+test "sample decision creates starts existing or recognizes running" {
+    let empty: Vec<PodmanContainer> = Vec.new()
+    assert decide_sample(empty.view_of()) == SampleDecision.Create
+
+    let stopped: Vec<PodmanContainer> = Vec.new()
+    stopped.push(test_sample_container("stopped-1", "exited"))
+    assert decide_sample(stopped.view_of()) == SampleDecision.StartExisting { id: "stopped-1" }
+
+    let running: Vec<PodmanContainer> = Vec.new()
+    running.push(test_sample_container("running-1", "running"))
+    assert decide_sample(running.view_of()) == SampleDecision.AlreadyRunning { id: "running-1" }
+
+    let mixed: Vec<PodmanContainer> = Vec.new()
+    mixed.push(test_sample_container("stopped-first", "exited"))
+    mixed.push(test_sample_container("running-second", "running"))
+    mixed.push(test_sample_container("running-third", "running"))
+    assert decide_sample(mixed.view_of()) == SampleDecision.AlreadyRunning { id: "running-second" }
+}
+
+test "sample create failure maps name conflict and passes through real stderr" {
+    let conflict = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: ""
+        stderr: "Error: creating container storage: the container name \"bloodpod-demo\" is already in use by abc123\n"
+    }
+    let mapped = sample_create_failure_message(conflict)
+    assert mapped.contains("bloodpod-demo")
+    assert mapped.contains("not managed by bloodpod")
+    assert mapped.contains("Rename or remove")
+    assert mapped.contains("try again")
+
+    let other = std.sys.Output {
+        status: std.sys.Exit.Code { code: 125u8 }
+        stdout: ""
+        stderr: "Error: pulling image: connection refused\n"
+    }
+    assert sample_create_failure_message(other) == "Error: pulling image: connection refused"
 }

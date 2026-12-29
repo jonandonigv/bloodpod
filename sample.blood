@@ -1,0 +1,288 @@
+namespace app
+
+const SAMPLE_NAME: str = "bloodpod-demo"
+const SAMPLE_LABEL_KEY: str = "io.bloodpod.sample"
+const SAMPLE_LABEL_VALUE: str = "true"
+const SAMPLE_IMAGE: str = "docker.io/library/alpine:latest"
+const SAMPLE_COMMAND: str = "sleep infinity"
+
+@derive(Eq) pub enum SampleDecision {
+    AlreadyRunning { id: str }
+    StartExisting { id: str }
+    Create
+}
+
+fn sample_label() -> str {
+    "${SAMPLE_LABEL_KEY}=${SAMPLE_LABEL_VALUE}"
+}
+
+fn sample_list_args() -> Vec<str> {
+    let args: Vec<str> = Vec.new()
+    args.push("ps")
+    args.push("-a")
+    args.push("--filter")
+    args.push("label=${sample_label()}")
+    args.push("--format")
+    args.push("json")
+    args
+}
+
+fn sample_start_args(id: str) -> Vec<str> {
+    let args: Vec<str> = Vec.new()
+    args.push("start")
+    args.push(id.clone())
+    args
+}
+
+fn sample_create_args() -> Vec<str> {
+    let args: Vec<str> = Vec.new()
+    args.push("run")
+    args.push("-d")
+    args.push("--name")
+    args.push(SAMPLE_NAME.clone())
+    args.push("--label")
+    args.push(sample_label())
+    args.push("--pull=missing")
+    args.push(SAMPLE_IMAGE.clone())
+    let command_parts = SAMPLE_COMMAND.split(" ")
+    for part in command_parts {
+        args.push(part.clone())
+    }
+    args
+}
+
+fn sample_remove_args(id: str) -> Vec<str> {
+    let args: Vec<str> = Vec.new()
+    args.push("rm")
+    args.push("-f")
+    args.push(id.clone())
+    args
+}
+
+fn decide_sample(containers: [PodmanContainer]) -> SampleDecision {
+    if containers.is_empty() {
+        return SampleDecision.Create
+    }
+    for c in containers {
+        if c.State == "running" {
+            return SampleDecision.AlreadyRunning { id: c.Id.clone() }
+        }
+    }
+    let first_id: str = containers[0u64].Id.clone()
+    SampleDecision.StartExisting { id: first_id }
+}
+
+fn sample_name_conflict_message() -> str {
+    "A container named \"${SAMPLE_NAME}\" already exists and is not managed by bloodpod. Rename or remove that container, then try again."
+}
+
+fn sample_is_name_conflict(out: std.sys.Output) -> bool {
+    let err: str = out.stderr.trim()
+    let mentions_name: bool = err.contains(SAMPLE_NAME) || err.contains("container name")
+    let in_use: bool = err.contains("already in use") || err.contains("already exists")
+    mentions_name && in_use
+}
+
+fn sample_create_failure_message(out: std.sys.Output) -> str {
+    if sample_is_name_conflict(out) {
+        return sample_name_conflict_message()
+    }
+    podman_failure_detail(out)
+}
+
+fn list_sample_containers(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+) -> Option<std.Result<Vec<PodmanContainer>, str>> needs { std.sys.Process } {
+    let args = sample_list_args()
+    match run_spawn_capture(prefix, args, cancel) {
+        SpawnOutcome.Cancelled => Option.None,
+        SpawnOutcome.SpawnFailed { err } => Option.Some(std.Result.Err(podman_process_error_message(err))),
+        SpawnOutcome.WaitFailed { err } => Option.Some(std.Result.Err("Podman container list failed while waiting for it to exit: ${std.text.show(err)}")),
+        SpawnOutcome.CloseFailed { err } => Option.Some(std.Result.Err("Podman container list failed: output could not be read: ${std.text.show(err)}")),
+        SpawnOutcome.Exited { output } => {
+            if !exit_ok(output.status) {
+                return Option.Some(std.Result.Err(podman_failure_detail(output)))
+            }
+            let parsed: Vec<PodmanContainer> = try {
+                std.json.decode<Vec<PodmanContainer>>(output.stdout)?
+            } catch {
+                std.json.Bad { .. } => return Option.Some(std.Result.Err("Could not read the sample container list."))
+            }
+            Option.Some(std.Result.Ok(parsed))
+        }
+    }
+}
+
+fn sample_start_existing(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+    id: str,
+) -> Option<SampleEvent> needs { std.sys.Process } {
+    let args = sample_start_args(id)
+    match run_spawn_capture(prefix, args, cancel) {
+        SpawnOutcome.Cancelled => Option.None,
+        SpawnOutcome.SpawnFailed { err } => Option.Some(SampleEvent.Failed { message: podman_process_error_message(err) }),
+        SpawnOutcome.WaitFailed { err } => Option.Some(SampleEvent.Failed { message: podman_process_error_message(err) }),
+        SpawnOutcome.CloseFailed { err } => Option.Some(SampleEvent.Failed { message: podman_process_error_message(err) }),
+        SpawnOutcome.Exited { output } => {
+            if exit_ok(output.status) {
+                Option.Some(SampleEvent.Started)
+            } else {
+                Option.Some(SampleEvent.Failed { message: podman_failure_detail(output) })
+            }
+        }
+    }
+}
+
+fn sample_container_named(c: PodmanContainer) -> bool {
+    for name in c.Names {
+        if name == SAMPLE_NAME {
+            return true
+        }
+    }
+    false
+}
+
+fn cleanup_sample_containers(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+) -> Option<str> needs { std.sys.Process } {
+    let listed = list_sample_containers(prefix, cancel)
+    let containers: Vec<PodmanContainer> = match move listed {
+        .None => return Option.None,
+        .Some(res) => match move res {
+            .Ok(cs) => cs,
+            .Err(msg) => return Option.Some(msg),
+        },
+    }
+    let failures: Vec<str> = Vec.new()
+    for c in containers {
+        if sample_container_named(c) && c.State != "running" {
+            let args = sample_remove_args(c.Id)
+            match run_spawn_capture(prefix, args, cancel) {
+                SpawnOutcome.Cancelled => return Option.None,
+                SpawnOutcome.SpawnFailed { err } => failures.push(podman_process_error_message(err)),
+                SpawnOutcome.WaitFailed { err } => failures.push("Podman sample cleanup failed while waiting for it to exit: ${std.text.show(err)}"),
+                SpawnOutcome.CloseFailed { err } => failures.push("Podman sample cleanup failed: output could not be read: ${std.text.show(err)}"),
+                SpawnOutcome.Exited { output } => {
+                    if !exit_ok(output.status) {
+                        failures.push(podman_failure_detail(output))
+                    }
+                }
+            }
+        }
+    }
+    Option.Some(std.text.join(failures, "; "))
+}
+
+fn sample_failed_after_cleanup(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+    message: str,
+) -> Option<SampleEvent> needs { std.sys.Process } {
+    match cleanup_sample_containers(prefix, cancel) {
+        .None => Option.None,
+        .Some(cleanup) => {
+            let full: str = if cleanup.is_empty() {
+                message.clone()
+            } else {
+                "${message} Cleanup failed: ${cleanup}"
+            }
+            Option.Some(SampleEvent.Failed { message: full })
+        }
+    }
+}
+
+fn sample_create(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+) -> Option<SampleEvent> needs { std.sys.Process } {
+    let args = sample_create_args()
+    match run_spawn_capture(prefix, args, cancel) {
+        SpawnOutcome.Cancelled => Option.None,
+        SpawnOutcome.SpawnFailed { err } => Option.Some(SampleEvent.Failed { message: podman_process_error_message(err) }),
+        SpawnOutcome.WaitFailed { err } => sample_failed_after_cleanup(prefix, cancel, "Podman sample start failed while waiting for it to exit: ${std.text.show(err)}"),
+        SpawnOutcome.CloseFailed { err } => sample_failed_after_cleanup(prefix, cancel, "Podman sample start failed: output could not be read: ${std.text.show(err)}"),
+        SpawnOutcome.Exited { output } => {
+            if exit_ok(output.status) {
+                return Option.Some(SampleEvent.Started)
+            }
+            let original: str = sample_create_failure_message(output)
+            if sample_is_name_conflict(output) {
+                return Option.Some(SampleEvent.Failed { message: original })
+            }
+            sample_failed_after_cleanup(prefix, cancel, original)
+        }
+    }
+}
+
+fn run_sample_with(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+) -> Option<SampleEvent> needs { std.sys.Process } {
+    let listed = list_sample_containers(prefix, cancel)
+    let containers: Vec<PodmanContainer> = match move listed {
+        .None => return Option.None,
+        .Some(res) => match move res {
+            .Ok(cs) => cs,
+            .Err(msg) => return Option.Some(SampleEvent.Failed { message: msg }),
+        },
+    }
+    let decision: SampleDecision = decide_sample(containers.view_of())
+    match move decision {
+        SampleDecision.AlreadyRunning { id: _ } => Option.Some(SampleEvent.Started),
+        SampleDecision.StartExisting { id } => sample_start_existing(prefix, cancel, id),
+        SampleDecision.Create => sample_create(prefix, cancel),
+    }
+}
+
+fn sample_worker_core(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<SampleCommand>,
+    events: std.sync.Sink<SampleEvent>,
+    prefix: [str],
+) needs { std.sys.Clock, std.sys.Process } {
+    loop {
+        if cancel.is_cancelled() {
+            break
+        }
+        let recv_res: std.Result<SampleCommand, std.sync.TryRecvError> = commands.try_recv()
+        match move recv_res {
+            .Ok(cmd) => {
+                match cmd {
+                    SampleCommand.Run => {
+                        let event_opt: Option<SampleEvent> = run_sample_with(prefix, cancel)
+                        match move event_opt {
+                            .Some(event) => {
+                                if !cancel.is_cancelled() {
+                                    let _ = events.try_send(event)
+                                }
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+            }
+            .Err(.Closed) => break,
+            .Err(.Empty) => std.sys.Clock.sleep(std.time.millis(4i64)),
+        }
+    }
+}
+
+priv fn sample_worker_with(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<SampleCommand>,
+    events: std.sync.Sink<SampleEvent>,
+    prefix: [str],
+) needs { std.sys.Clock, std.sys.Process } {
+    sample_worker_core(cancel, commands, events, prefix)
+}
+
+pub fn sample_worker(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<SampleCommand>,
+    events: std.sync.Sink<SampleEvent>,
+) needs { std.sys.Clock, std.sys.Process } {
+    sample_worker_core(cancel, commands, events, ["podman"])
+}
