@@ -1,6 +1,7 @@
 namespace app
 
 const MACHINE_POLL_NS: i64 = 150_000_000i64
+const SAMPLE_POLL_NS: i64 = 150_000_000i64
 
 fn exec_input_key() -> ui.Id {
     ui.key("root").child("frame").child("main").child("terminal_panel").child("terminal_input")
@@ -80,6 +81,9 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
     s.overlay = overlay_after_refresh(move old_overlay, containers)
     s.state = UiState.Running { containers }
     s.machine = MachinePhase.Idle
+    if !(s.sample is SamplePhase.Starting) {
+        s.sample = SamplePhase.Idle
+    }
     sync_tray(s.tray)
     if !s.config_loaded {
         match load_config() {
@@ -398,13 +402,79 @@ fn machine_poll(
     }
 }
 
+fn start_sample(mut s: AppState, mut cmds: ui.Cmds<Msg>) {
+    if s.sample is SamplePhase.Starting {
+        return
+    }
+    if !(s.state is UiState.Running { .. }) {
+        return
+    }
+    s.sample = SamplePhase.Starting
+    let sent: bool = false
+    if s.sample_commands is .Some(sink) {
+        match sink.try_send(SampleCommand.Run) {
+            .Ok(_) => { sent = true }
+            .Err(_) => {}
+        }
+    }
+    if !sent {
+        s.sample = SamplePhase.Failed { msg: "Sample container control is unavailable. Restart bloodpod and try again." }
+        return
+    }
+    cmds.after(std.time.Duration { ns: SAMPLE_POLL_NS }, Msg.SamplePoll)
+}
+
+fn sample_failed_state(mut s: AppState, msg: str) {
+    if s.sample is SamplePhase.Starting {
+        s.sample = SamplePhase.Failed { msg: msg.clone() }
+    }
+}
+
+fn sample_poll(
+    mut s: AppState,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    if !(s.sample is SamplePhase.Starting) {
+        return
+    }
+    let closed: bool = false
+    if s.sample_events is .Some(ch) {
+        let recv_res: std.Result<SampleEvent, std.sync.TryRecvError> = ch.try_recv()
+        match move recv_res {
+            .Ok(ev) => {
+                match ev {
+                    SampleEvent.Started => {
+                        if s.sample is SamplePhase.Starting {
+                            s.sample = SamplePhase.Idle
+                            refresh(mut s)
+                        }
+                    }
+                    SampleEvent.Failed { message } => {
+                        sample_failed_state(mut s, message)
+                    }
+                }
+            }
+            .Err(.Empty) => {}
+            .Err(.Closed) => { closed = true }
+        }
+    } else {
+        closed = true
+    }
+    if closed && s.sample is SamplePhase.Starting {
+        sample_failed_state(mut s, "Sample container worker stopped unexpectedly. Restart bloodpod and try again.")
+    }
+    if s.sample is SamplePhase.Starting {
+        cmds.after(std.time.Duration { ns: SAMPLE_POLL_NS }, Msg.SamplePoll)
+    }
+}
+
 fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
     match move msg {
         Msg.Refresh => {
             refresh(mut s)
         }
         Msg.Tick => {
-            if !(s.state is UiState.Loading) && !(s.machine is MachinePhase.Starting) {
+            if !(s.state is UiState.Loading) && !(s.machine is MachinePhase.Starting) && !(s.sample is SamplePhase.Starting) {
                 refresh(mut s)
             }
         }
@@ -621,7 +691,10 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             machine_poll(mut s, mut cmds)
         }
         Msg.RunSample => {
-            refresh(mut s)
+            start_sample(mut s, mut cmds)
+        }
+        Msg.SamplePoll => {
+            sample_poll(mut s, mut cmds)
         }
         Msg.ExecOpen { id, name } => {
             let allowed: bool = match s.state {

@@ -19,6 +19,12 @@ namespace app
 
 pub enum MachineEvent { Started, Failed { message: str } }
 
+@derive(Eq) pub enum SamplePhase { Idle, Starting, Failed { msg: str } }
+
+@derive(Copy) pub enum SampleCommand { Run }
+
+pub enum SampleEvent { Started, Failed { message: str } }
+
 @derive(Copy, Eq) pub enum TrayStatus { Idle, Offline, Online { running: u64, total: u64 } }
 
 @derive(Copy, Eq, Show) pub enum Section { Containers, Images, Pods, Volumes, Networks }
@@ -160,6 +166,9 @@ pub struct AppState {
     machine: MachinePhase = MachinePhase.Idle
     machine_commands: Option<std.sync.Sink<MachineCommand>> = Option.None
     machine_events: Option<std.sync.Channel<MachineEvent>> = Option.None
+    sample: SamplePhase = SamplePhase.Idle
+    sample_commands: Option<std.sync.Sink<SampleCommand>> = Option.None
+    sample_events: Option<std.sync.Channel<SampleEvent>> = Option.None
 }
 
 pub enum Msg {
@@ -189,6 +198,7 @@ pub enum Msg {
     StartMachine
     MachinePoll
     RunSample
+    SamplePoll
     FilterChange { change: ui.FieldChange }
     SetStateFilter { f: StateFilter }
     SetSortKey { key: SortKey }

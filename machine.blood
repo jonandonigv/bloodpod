@@ -9,23 +9,12 @@ const OS_TAG_MACOS: u8 = 1u8
     Start { name: str }
 }
 
-fn missing_binary_message() -> str {
-    "Podman is not installed or not on PATH. Install Podman, or add it to PATH, then try again."
-}
-
 fn no_machine_message() -> str {
     "No Podman machine exists. Open a terminal and run podman machine init, then try again."
 }
 
 fn already_starting_message(name: str) -> str {
     "Podman machine \"${name}\" is already starting. Wait for it to finish."
-}
-
-fn process_error_message(err: std.sys.IoError) -> str {
-    match err.kind {
-        std.sys.IoKind.NotFound => missing_binary_message()
-        _ => "Could not run Podman: ${std.text.show(err)}"
-    }
 }
 
 pub fn machine_platform_message(os_tag: u8) -> Option<str> {
@@ -62,55 +51,6 @@ fn decide_machine(machines: [PodmanMachine]) -> MachineDecision {
     MachineDecision.Start { name }
 }
 
-fn exit_ok(status: std.sys.Exit) -> bool {
-    status is std.sys.Exit.Code { code: 0 }
-}
-
-fn machine_failure_detail(out: std.sys.Output) -> str {
-    let err: str = out.stderr.trim()
-    if !err.is_empty() {
-        return err.clone()
-    }
-    let lines: Vec<str> = out.stdout.lines()
-    let i: u64 = lines.len()
-    while i > 0u64 {
-        i -= 1u64
-        let line: str = lines[i].trim()
-        if !line.is_empty() {
-            return line.clone()
-        }
-    }
-    match out.status {
-        .Code { code } => "exited with status ${code}"
-        .Signal { number } => "terminated by signal ${number}"
-        .Unknown => "exited with an unknown status"
-    }
-}
-
-fn machine_command(prefix: [str], args: Vec<str>) -> std.sys.Command {
-    let cmd = std.sys.command(prefix[0])
-    for i in 1..prefix.len() {
-        std.sys.arg(mut cmd, prefix[i])
-    }
-    for a in args {
-        std.sys.arg(mut cmd, a)
-    }
-    cmd
-}
-
-fn run_status_capture(
-    prefix: [str],
-    args: Vec<str>,
-) -> std.Result<std.sys.Output, std.sys.IoError> needs { std.sys.Process } {
-    let cmd = machine_command(prefix, args)
-    let res: std.Result<std.sys.Output, std.sys.IoError> = try {
-        std.Result.Ok(std.sys.Process.run_status(cmd)?)
-    } catch {
-        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
-    }
-    move res
-}
-
 fn info_ready_with(prefix: [str]) -> std.Result<(), str> needs { std.sys.Process } {
     let args: Vec<str> = Vec.new()
     args.push("info")
@@ -120,10 +60,10 @@ fn info_ready_with(prefix: [str]) -> std.Result<(), str> needs { std.sys.Process
             if exit_ok(out.status) {
                 std.Result.Ok(())
             } else {
-                std.Result.Err(machine_failure_detail(out))
+                std.Result.Err(podman_failure_detail(out))
             }
         }
-        .Err(err) => std.Result.Err(process_error_message(err))
+        .Err(err) => std.Result.Err(podman_process_error_message(err))
     }
 }
 
@@ -136,57 +76,21 @@ fn start_via_spawn(
     args.push("machine")
     args.push("start")
     args.push(name.clone())
-    let cmd = machine_command(prefix, args)
-    let child_res: std.Result<std.sys.IoChild, std.sys.IoError> = try {
-        std.Result.Ok(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
-    } catch {
-        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
-    }
-    let child: std.sys.IoChild = match move child_res {
-        .Ok(c) => c,
-        .Err(err) => return Option.Some(MachineEvent.Failed { message: process_error_message(err) }),
-    }
-    let finished: bool = false
-    while !finished {
-        if cancel.is_cancelled() {
-            child.abort()
-            return Option.None
-        }
-        let waited: std.Result<Option<std.sys.Exit>, std.sys.IoError> = try {
-            std.Result.Ok(child.wait_within(10_000_000u64)?)
-        } catch {
-            std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
-        }
-        match move waited {
-            .Ok(opt) => {
-                match opt {
-                    .Some(_) => { finished = true }
-                    .None => {}
-                }
+    match run_spawn_capture(prefix, args, cancel) {
+        SpawnOutcome.Cancelled => Option.None,
+        SpawnOutcome.SpawnFailed { err } => Option.Some(MachineEvent.Failed { message: podman_process_error_message(err) }),
+        SpawnOutcome.WaitFailed { err } => Option.Some(MachineEvent.Failed { message: "Podman machine start failed while waiting for it to exit: ${std.text.show(err)}" }),
+        SpawnOutcome.CloseFailed { err } => Option.Some(MachineEvent.Failed { message: "Podman machine start failed: output could not be read: ${std.text.show(err)}" }),
+        SpawnOutcome.Exited { output } => {
+            if !exit_ok(output.status) {
+                let detail = podman_failure_detail(output)
+                return Option.Some(MachineEvent.Failed { message: detail })
             }
-            .Err(err) => {
-                let detail: str = std.text.show(err)
-                child.abort()
-                return Option.Some(MachineEvent.Failed { message: "Podman machine start failed while waiting for it to exit: ${detail}" })
+            match info_ready_with(prefix) {
+                .Ok(_) => Option.Some(MachineEvent.Started),
+                .Err(detail) => Option.Some(MachineEvent.Failed { message: "Podman machine started but Podman is still unreachable: ${detail}" }),
             }
         }
-    }
-    let close_res: std.Result<std.sys.Output, std.sys.IoError> = try {
-        std.Result.Ok(child.close()?)
-    } catch {
-        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
-    }
-    let out: std.sys.Output = match move close_res {
-        .Ok(o) => o,
-        .Err(err) => return Option.Some(MachineEvent.Failed { message: "Podman machine start failed: output could not be read: ${std.text.show(err)}" }),
-    }
-    if !exit_ok(out.status) {
-        let detail = machine_failure_detail(out)
-        return Option.Some(MachineEvent.Failed { message: detail })
-    }
-    match info_ready_with(prefix) {
-        .Ok(_) => Option.Some(MachineEvent.Started)
-        .Err(detail) => Option.Some(MachineEvent.Failed { message: "Podman machine started but Podman is still unreachable: ${detail}" })
     }
 }
 
@@ -202,10 +106,10 @@ pub fn run_machine_start_with(
     let list_res = run_status_capture(prefix, list_args)
     let list_out: std.sys.Output = match move list_res {
         .Ok(out) => out,
-        .Err(err) => return Option.Some(MachineEvent.Failed { message: process_error_message(err) }),
+        .Err(err) => return Option.Some(MachineEvent.Failed { message: podman_process_error_message(err) }),
     }
     if !exit_ok(list_out.status) {
-        let detail = machine_failure_detail(list_out)
+        let detail = podman_failure_detail(list_out)
         return Option.Some(MachineEvent.Failed { message: detail })
     }
     let machines: Vec<PodmanMachine> = try {

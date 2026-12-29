@@ -80,7 +80,7 @@ fn run_ui_loop(
 }
 
 fn cleanup_state(move s: AppState) {
-    let AppState { exec_commands, exec_events, machine_commands, machine_events, .. } = move s
+    let AppState { exec_commands, exec_events, machine_commands, machine_events, sample_commands, sample_events, .. } = move s
     if move exec_commands is .Some(sink) {
         std.sync.Sink.release<TerminalCommand>(move sink)
     }
@@ -92,6 +92,12 @@ fn cleanup_state(move s: AppState) {
     }
     if move machine_events is .Some(ch) {
         std.sync.Channel.release<MachineEvent>(move ch)
+    }
+    if move sample_commands is .Some(sink) {
+        std.sync.Sink.release<SampleCommand>(move sink)
+    }
+    if move sample_events is .Some(ch) {
+        std.sync.Channel.release<SampleEvent>(move ch)
     }
 }
 
@@ -114,6 +120,10 @@ fn run_app() -> u8 needs {
     let machine_commands_sink: std.sync.Sink<MachineCommand> = machine_commands_ch.sink()
     let machine_events_ch: std.sync.Channel<MachineEvent> = std.sync.Channel.new<MachineEvent>(0u64)
     let machine_events_sink: std.sync.Sink<MachineEvent> = machine_events_ch.sink()
+    let sample_commands_ch: std.sync.Channel<SampleCommand> = std.sync.Channel.new<SampleCommand>(0u64)
+    let sample_commands_sink: std.sync.Sink<SampleCommand> = sample_commands_ch.sink()
+    let sample_events_ch: std.sync.Channel<SampleEvent> = std.sync.Channel.new<SampleEvent>(0u64)
+    let sample_events_sink: std.sync.Sink<SampleEvent> = sample_events_ch.sink()
     let cancel: std.tasks.CancelSource = std.tasks.CancelSource.new()
     defer std.tasks.CancelSource.close(move cancel)
     let state: AppState = AppState {
@@ -121,6 +131,8 @@ fn run_app() -> u8 needs {
         exec_events: Option.Some(move events_ch),
         machine_commands: Option.Some(move machine_commands_sink),
         machine_events: Option.Some(move machine_events_ch),
+        sample_commands: Option.Some(move sample_commands_sink),
+        sample_events: Option.Some(move sample_events_ch),
     }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -132,10 +144,14 @@ fn run_app() -> u8 needs {
         let machine_task: std.tasks.Task<(), std.tasks.NoError> = fork {
             machine_worker(cancel, machine_commands_ch, machine_events_sink)
         }
+        let sample_task: std.tasks.Task<(), std.tasks.NoError> = fork {
+            sample_worker(cancel, sample_commands_ch, sample_events_sink)
+        }
         let ui_code: u8 = run_ui_loop(mut r, mut s)
         cancel.cancel()
         std.tasks.Task.join_ok<()>(move worker)
         std.tasks.Task.join_ok<()>(move machine_task)
+        std.tasks.Task.join_ok<()>(move sample_task)
         ui_code
     }
     cleanup_state(move s)
@@ -143,6 +159,8 @@ fn run_app() -> u8 needs {
     std.sync.Sink.release<TerminalEvent>(move events_sink)
     std.sync.Channel.release<MachineCommand>(move machine_commands_ch)
     std.sync.Sink.release<MachineEvent>(move machine_events_sink)
+    std.sync.Channel.release<SampleCommand>(move sample_commands_ch)
+    std.sync.Sink.release<SampleEvent>(move sample_events_sink)
     code
 }
 
