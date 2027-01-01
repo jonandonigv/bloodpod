@@ -92,6 +92,10 @@ fn palette_changed(move change: ui.FieldChange) -> Msg {
     Msg.PaletteChange { change: change }
 }
 
+fn pull_changed(move change: ui.FieldChange) -> Msg {
+    Msg.PullChange { change: change }
+}
+
 fn state_filter_index(f: StateFilter) -> u64 {
     match f {
         StateFilter.All => 0u64
@@ -124,38 +128,6 @@ fn sort_key_from_index(ix: u64) -> SortKey {
         2u64 => SortKey.Image
         _ => SortKey.Name
     }
-}
-
-fn podman_start(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
-    let cmd = std.sys.command("podman")
-    std.sys.arg(mut cmd, "start")
-    std.sys.arg(mut cmd, id)
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
-    out.status is std.sys.Exit.Code { code: 0 }
-}
-
-fn podman_stop(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
-    let cmd = std.sys.command("podman")
-    std.sys.arg(mut cmd, "stop")
-    std.sys.arg(mut cmd, id)
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
-    out.status is std.sys.Exit.Code { code: 0 }
-}
-
-fn podman_restart(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
-    let cmd = std.sys.command("podman")
-    std.sys.arg(mut cmd, "restart")
-    std.sys.arg(mut cmd, id)
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
-    out.status is std.sys.Exit.Code { code: 0 }
-}
-
-fn podman_rm(id: str) -> bool needs { std.sys.Process, std.sys.Host } {
-    let cmd = std.sys.command("podman")
-    std.sys.arg(mut cmd, "rm")
-    std.sys.arg(mut cmd, id)
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return false, std.sys.Nonzero { .. } => return false }
-    out.status is std.sys.Exit.Code { code: 0 }
 }
 
 fn podman_available() -> bool needs { std.sys.Process, std.sys.Host } {
@@ -192,6 +164,134 @@ fn parse_podman_containers(raw: str) -> Vec<Container> fails { std.json.Bad } {
     result
 }
 
+@derive(std.Json)
+struct PodmanImage {
+    Id: str = ""
+    Repository: Option<str> = Option.None
+    Tag: Option<str> = Option.None
+    Size: Option<u64> = Option.None
+    Containers: Option<u64> = Option.None
+}
+
+@derive(std.Json)
+struct PodmanPodMember {
+    Id: str = ""
+    Names: Option<Vec<str>> = Option.None
+    Status: Option<str> = Option.None
+    RestartCount: Option<u64> = Option.None
+}
+
+@derive(std.Json)
+struct PodmanPod {
+    Id: str = ""
+    Name: Option<str> = Option.None
+    Status: Option<str> = Option.None
+    Containers: Option<Vec<PodmanPodMember>> = Option.None
+    Networks: Option<Vec<str>> = Option.None
+}
+
+@derive(std.Json)
+struct PodmanVolume {
+    Name: str = ""
+    Driver: Option<str> = Option.None
+    Mountpoint: Option<str> = Option.None
+    MountCount: Option<u64> = Option.None
+}
+
+@derive(std.Json)
+struct PodmanNetworkSubnet {
+    subnet: Option<str> = Option.None
+    gateway: Option<str> = Option.None
+}
+
+@derive(std.Json)
+struct PodmanNetwork {
+    name: Option<str> = Option.None
+    id: Option<str> = Option.None
+    driver: Option<str> = Option.None
+    subnets: Option<Vec<PodmanNetworkSubnet>> = Option.None
+}
+
+fn parse_podman_images(raw: str) -> Vec<Image> fails { std.json.Bad } {
+    let parsed = std.json.decode<Vec<PodmanImage>>(raw)?
+    let result: Vec<Image> = Vec.new()
+    for pi in move parsed {
+        let id: str = pi.Id
+        let repository: str = match pi.Repository { .Some(v) => v, .None => "" }
+        let tag: str = match pi.Tag { .Some(v) => v, .None => "" }
+        let reference: str = if !repository.is_empty() && !tag.is_empty() {
+            "${repository}:${tag}"
+        } else if !repository.is_empty() {
+            repository
+        } else if !tag.is_empty() {
+            tag
+        } else {
+            id.clone()
+        }
+        let size: u64 = match pi.Size { .Some(v) => v, .None => 0u64 }
+        let containers: u64 = match pi.Containers { .Some(v) => v, .None => 0u64 }
+        result.push(Image { Id: id, Reference: reference, Size: size, InUse: containers > 0u64 })
+    }
+    result
+}
+
+fn parse_podman_pods(raw: str) -> Vec<Pod> fails { std.json.Bad } {
+    let parsed = std.json.decode<Vec<PodmanPod>>(raw)?
+    let result: Vec<Pod> = Vec.new()
+    for pp in move parsed {
+        let id: str = pp.Id
+        let name: str = match pp.Name {
+            .Some(v) => if v.is_empty() { id.clone() } else { v }
+            .None => id.clone()
+        }
+        let status: str = match pp.Status { .Some(v) => v, .None => "" }
+        let state: str = normalize_state(status)
+        let containers: u64 = match pp.Containers { .Some(cs) => cs.len(), .None => 0u64 }
+        let networks: str = match pp.Networks { .Some(ns) => std.text.join(ns, ", "), .None => "" }
+        result.push(Pod { Id: id, Name: name, State: state, Status: status, Containers: containers, Networks: networks })
+    }
+    result
+}
+
+fn parse_podman_volumes(raw: str) -> Vec<Volume> fails { std.json.Bad } {
+    let parsed = std.json.decode<Vec<PodmanVolume>>(raw)?
+    let result: Vec<Volume> = Vec.new()
+    for pv in move parsed {
+        let name: str = pv.Name
+        let driver: str = match pv.Driver { .Some(v) => v, .None => "" }
+        let mountpoint: str = match pv.Mountpoint { .Some(v) => v, .None => "" }
+        let mount_count: u64 = match pv.MountCount { .Some(v) => v, .None => 0u64 }
+        result.push(Volume { Name: name, Driver: driver, Mountpoint: mountpoint, InUse: mount_count > 0u64 })
+    }
+    result
+}
+
+fn parse_podman_networks(raw: str) -> Vec<Network> fails { std.json.Bad } {
+    let parsed = std.json.decode<Vec<PodmanNetwork>>(raw)?
+    let result: Vec<Network> = Vec.new()
+    for pn in move parsed {
+        let id: str = match pn.id { .Some(v) => v, .None => "" }
+        let raw_name: str = match pn.name { .Some(v) => v, .None => "" }
+        let name: str = if raw_name.is_empty() { id.clone() } else { raw_name }
+        let driver: str = match pn.driver { .Some(v) => v, .None => "" }
+        let subnet_parts: Vec<str> = Vec.new()
+        match pn.subnets {
+            .Some(subnets) => {
+                for sub in move subnets {
+                    match sub.subnet {
+                        .Some(v) => if !v.is_empty() { subnet_parts.push(v) }
+                        .None => {}
+                    }
+                }
+            }
+            .None => {}
+        }
+        let subnet: str = std.text.join(subnet_parts, ", ")
+        result.push(Network { Id: id, Name: name, Driver: driver, Subnet: subnet })
+    }
+    result
+}
+
 fn podman_inspect(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "inspect")
@@ -215,57 +315,51 @@ fn podman_stats(id: str) -> str needs { std.sys.Process, std.sys.Host } {
     out.stdout.trim()
 }
 
-fn podman_images() -> str needs { std.sys.Process, std.sys.Host } {
+fn podman_images() -> Vec<Image> needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "images")
     std.sys.arg(mut cmd, "--format")
     std.sys.arg(mut cmd, "json")
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "no images", std.sys.Nonzero { .. } => return "no images" }
-    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "no images" }
-    if out.stdout.is_empty() { return "no images" }
-    let parsed = try { std.json.decode<Vec<Image>>(out.stdout)? } catch { std.json.Bad { .. } => return "no images" }
-    if parsed.is_empty() { return "no images" }
-    let lines: Vec<str> = Vec.new()
-    for img in parsed {
-        lines.push("${img.Repository}:${img.Tag}  ${img.Id}  ${img.Size}")
-    }
-    std.text.join(lines, "\n")
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return Vec.new(), std.sys.Nonzero { .. } => return Vec.new() }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return Vec.new() }
+    if out.stdout.is_empty() { return Vec.new() }
+    try { parse_podman_images(out.stdout)? } catch { std.json.Bad { .. } => return Vec.new() }
 }
 
-fn podman_pods() -> str needs { std.sys.Process, std.sys.Host } {
+fn podman_pods() -> Vec<Pod> needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "pod")
     std.sys.arg(mut cmd, "ls")
     std.sys.arg(mut cmd, "--format")
     std.sys.arg(mut cmd, "json")
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
-    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
-    if out.stdout.is_empty() { return "none" }
-    out.stdout.trim()
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return Vec.new(), std.sys.Nonzero { .. } => return Vec.new() }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return Vec.new() }
+    if out.stdout.is_empty() { return Vec.new() }
+    try { parse_podman_pods(out.stdout)? } catch { std.json.Bad { .. } => return Vec.new() }
 }
 
-fn podman_volumes() -> str needs { std.sys.Process, std.sys.Host } {
+fn podman_volumes() -> Vec<Volume> needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "volume")
     std.sys.arg(mut cmd, "ls")
     std.sys.arg(mut cmd, "--format")
     std.sys.arg(mut cmd, "json")
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
-    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
-    if out.stdout.is_empty() { return "none" }
-    out.stdout.trim()
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return Vec.new(), std.sys.Nonzero { .. } => return Vec.new() }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return Vec.new() }
+    if out.stdout.is_empty() { return Vec.new() }
+    try { parse_podman_volumes(out.stdout)? } catch { std.json.Bad { .. } => return Vec.new() }
 }
 
-fn podman_networks() -> str needs { std.sys.Process, std.sys.Host } {
+fn podman_networks() -> Vec<Network> needs { std.sys.Process, std.sys.Host } {
     let cmd = std.sys.command("podman")
     std.sys.arg(mut cmd, "network")
     std.sys.arg(mut cmd, "ls")
     std.sys.arg(mut cmd, "--format")
     std.sys.arg(mut cmd, "json")
-    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return "none", std.sys.Nonzero { .. } => return "none" }
-    if !(out.status is std.sys.Exit.Code { code: 0 }) { return "none" }
-    if out.stdout.is_empty() { return "none" }
-    out.stdout.trim()
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } => return Vec.new(), std.sys.Nonzero { .. } => return Vec.new() }
+    if !(out.status is std.sys.Exit.Code { code: 0 }) { return Vec.new() }
+    if out.stdout.is_empty() { return Vec.new() }
+    try { parse_podman_networks(out.stdout)? } catch { std.json.Bad { .. } => return Vec.new() }
 }
 
 fn config_path() -> str needs { std.sys.Host } {
@@ -379,13 +473,86 @@ fn container_name(containers: Vec<Container>, id: str) -> str {
     id.clone()
 }
 
-fn load_section_text(section: Section) -> str needs { std.sys.Process, std.sys.Host } {
+fn load_section_resources(section: Section) -> Vec<Resource> needs { std.sys.Process, std.sys.Host } {
+    let out: Vec<Resource> = Vec.new()
     match section {
-        Section.Containers => ""
-        Section.Images => podman_images()
-        Section.Pods => podman_pods()
-        Section.Volumes => podman_volumes()
-        Section.Networks => podman_networks()
+        Section.Containers => {}
+        Section.Images => {
+            let images = podman_images()
+            for img in move images {
+                out.push(Resource.Image { value: img })
+            }
+        }
+        Section.Pods => {
+            let pods = podman_pods()
+            for pod in move pods {
+                out.push(Resource.Pod { value: pod })
+            }
+        }
+        Section.Volumes => {
+            let volumes = podman_volumes()
+            for vol in move volumes {
+                out.push(Resource.Volume { value: vol })
+            }
+        }
+        Section.Networks => {
+            let networks = podman_networks()
+            for net in move networks {
+                out.push(Resource.Network { value: net })
+            }
+        }
+    }
+    out
+}
+
+fn resource_exists_in(containers: Vec<Container>, resources: Vec<Resource>, key: ResourceKey) -> bool {
+    if key.kind is ResourceKind.Container {
+        for c in containers {
+            if c.Id == key.id { return true }
+        }
+        false
+    } else {
+        for r in resources {
+            if resource_kind(r) == key.kind && resource_id(r) == key.id {
+                return true
+            }
+        }
+        false
+    }
+}
+
+fn resource_by_key(s: AppState, key: ResourceKey) -> Option<Resource> {
+    if key.kind is ResourceKind.Container {
+        match s.state {
+            UiState.Running { containers } => {
+                match find_container(containers, key.id) {
+                    .Some(c) => .Some(Resource.Container { value: c })
+                    .None => .None
+                }
+            }
+            _ => .None
+        }
+    } else {
+        for r in s.resources {
+            if resource_kind(r) == key.kind && resource_id(r) == key.id {
+                return .Some(r.clone())
+            }
+        }
+        .None
+    }
+}
+
+fn resource_state_by_key(s: AppState, key: ResourceKey) -> Option<str> {
+    match resource_by_key(s, key) {
+        .Some(r) => .Some(resource_state(r))
+        .None => .None
+    }
+}
+
+fn resource_name_by_key(s: AppState, key: ResourceKey) -> str {
+    match resource_by_key(s, key) {
+        .Some(r) => resource_name(r)
+        .None => key.id.clone()
     }
 }
 
@@ -393,7 +560,7 @@ fn refresh_starts_loading(current: UiState) -> bool {
     current is UiState.Idle
 }
 
-fn mode_after_refresh(move mode: Mode, containers: Vec<Container>) -> Mode {
+fn mode_after_refresh(move mode: Mode, containers: Vec<Container>, resources: Vec<Resource>) -> Mode {
     match move mode {
         Mode.Inspect { id, name, tab, text } => {
             if container_exists(containers, id) {
@@ -402,9 +569,9 @@ fn mode_after_refresh(move mode: Mode, containers: Vec<Container>) -> Mode {
                 Mode.Browse
             }
         }
-        Mode.ConfirmRemove { id, name } => {
-            if container_exists(containers, id) {
-                Mode.ConfirmRemove { id, name }
+        Mode.ConfirmAction { key, verb, name } => {
+            if resource_exists_in(containers, resources, key) {
+                Mode.ConfirmAction { key, verb, name }
             } else {
                 Mode.Browse
             }
@@ -413,11 +580,11 @@ fn mode_after_refresh(move mode: Mode, containers: Vec<Container>) -> Mode {
     }
 }
 
-fn overlay_after_refresh(move overlay: Overlay, containers: Vec<Container>) -> Overlay {
+fn overlay_after_refresh(move overlay: Overlay, containers: Vec<Container>, resources: Vec<Resource>) -> Overlay {
     match move overlay {
-        Overlay.RowMenu { id } => {
-            if container_exists(containers, id) {
-                Overlay.RowMenu { id }
+        Overlay.RowMenu { key } => {
+            if resource_exists_in(containers, resources, key) {
+                Overlay.RowMenu { key }
             } else {
                 Overlay.None
             }
@@ -485,18 +652,20 @@ fn palette_command_msg(cmd: PaletteCommand) -> Msg {
         PaletteAction.ToggleMotion => Msg.ToggleMotion
         PaletteAction.Inspector { tab } => Msg.OpenInspector { id: cmd.id.clone(), tab }
         PaletteAction.Exec => Msg.ExecOpen { id: cmd.id.clone(), name: if cmd.name.is_empty() { cmd.id.clone() } else { cmd.name.clone() } }
-        PaletteAction.Verb { verb } => match verb {
-            ActionVerb.Start => Msg.Start { id: cmd.id.clone() }
-            ActionVerb.Stop => Msg.Stop { id: cmd.id.clone() }
-            ActionVerb.Restart => Msg.Restart { id: cmd.id.clone() }
-            ActionVerb.Remove => Msg.Remove { id: cmd.id.clone() }
-        }
+        PaletteAction.Verb { key, verb } => Msg.Action { key: key.clone(), verb }
+        PaletteAction.PullImage => Msg.PullOpen
     }
 }
 
 fn palette_commands(s: AppState) -> Vec<PaletteCommand> {
     let out: Vec<PaletteCommand> = Vec.new()
     out.push(PaletteCommand { kind: PaletteKind.Action, label: "Refresh", id: "", name: "", action: PaletteAction.Refresh })
+    let image_kind: ResourceKind = ResourceKind.Image
+    for verb in toolbar_verbs(image_kind) {
+        if verb is ActionVerb.Pull {
+            out.push(PaletteCommand { kind: PaletteKind.Action, label: "${action_verb_label(verb)} ${resource_kind_label(image_kind)}", id: "", name: "", action: PaletteAction.PullImage })
+        }
+    }
     out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Containers", id: "", name: "", action: PaletteAction.Section { section: Section.Containers } })
     out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Images", id: "", name: "", action: PaletteAction.Section { section: Section.Images } })
     out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Pods", id: "", name: "", action: PaletteAction.Section { section: Section.Pods } })
@@ -509,6 +678,7 @@ fn palette_commands(s: AppState) -> Vec<PaletteCommand> {
             for c in containers {
                 let name: str = container_name(containers, c.Id)
                 let id: str = c.Id.clone()
+                let key: ResourceKey = ResourceKey { kind: ResourceKind.Container, id: id.clone() }
                 out.push(PaletteCommand { kind: PaletteKind.Container, label: "Details ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Details } })
                 out.push(PaletteCommand { kind: PaletteKind.Container, label: "Logs ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Logs } })
                 out.push(PaletteCommand { kind: PaletteKind.Container, label: "Inspect ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Inspector { tab: InspectorTab.Inspect } })
@@ -516,19 +686,31 @@ fn palette_commands(s: AppState) -> Vec<PaletteCommand> {
                 if exec_available(c.State) {
                     out.push(PaletteCommand { kind: PaletteKind.Container, label: "Exec ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Exec })
                 }
-                if action_valid_for_state(ActionVerb.Start, c.State) {
-                    out.push(PaletteCommand { kind: PaletteKind.Container, label: "Start ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Start } })
+                for verb in kind_verbs(ResourceKind.Container) {
+                    if action_allowed(ResourceKind.Container, verb, c.State) {
+                        out.push(PaletteCommand { kind: PaletteKind.Container, label: "${action_verb_label(verb)} ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { key: key.clone(), verb } })
+                    }
                 }
-                if action_valid_for_state(ActionVerb.Stop, c.State) {
-                    out.push(PaletteCommand { kind: PaletteKind.Container, label: "Stop ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Stop } })
-                }
-                if action_valid_for_state(ActionVerb.Restart, c.State) {
-                    out.push(PaletteCommand { kind: PaletteKind.Container, label: "Restart ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Restart } })
-                }
-                out.push(PaletteCommand { kind: PaletteKind.Container, label: "Remove ${name}", id: id.clone(), name: name.clone(), action: PaletteAction.Verb { verb: ActionVerb.Remove } })
             }
         }
         _ => {}
+    }
+    for r in s.resources {
+        let key: ResourceKey = resource_key(r)
+        let name: str = resource_name(r)
+        let state: str = resource_state(r)
+        for verb in kind_verbs(key.kind) {
+            if verb is ActionVerb.Pull { continue }
+            if action_allowed(key.kind, verb, state) {
+                out.push(PaletteCommand {
+                    kind: PaletteKind.Resource
+                    label: "${action_verb_label(verb)} ${name}"
+                    id: key.id.clone()
+                    name: name.clone()
+                    action: PaletteAction.Verb { key: key.clone(), verb }
+                })
+            }
+        }
     }
     out
 }

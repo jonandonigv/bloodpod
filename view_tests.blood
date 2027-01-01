@@ -23,6 +23,24 @@ fn vt_containers(count: u64) -> Vec<Container> {
     out
 }
 
+fn vt_key(kind: ResourceKind, id: str) -> ResourceKey {
+    ResourceKey { kind, id: id.clone() }
+}
+
+fn vt_container_key(id: str) -> ResourceKey {
+    vt_key(ResourceKind.Container, id)
+}
+
+fn vt_state_with_resources(section: Section, move resources: Vec<Resource>, mode: ThemeMode) -> AppState {
+    let s = AppState {}
+    s.state = UiState.Running { containers: vt_containers(3u64) }
+    s.theme_mode = mode
+    s.section = section
+    s.resources = resources
+    s.section_loaded = true
+    s
+}
+
 fn vt_state(containers: Vec<Container>, mode: ThemeMode) -> AppState {
     let s = AppState {}
     s.state = UiState.Running { containers: containers.clone() }
@@ -177,7 +195,7 @@ test "edge-aware chrome insets stay inside the safe area for shell and overlays"
 
     let menu_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
     menu_state.chrome_rect = Option.Some { value: rect }
-    menu_state.overlay = Overlay.RowMenu { id: "cid-0" }
+    menu_state.overlay = Overlay.RowMenu { key: vt_container_key("cid-0") }
     let wmn = vt_render(move menu_state, ui.tokens.Theme.Dark)
     let menu_panel = vt_root().child("row_menu").child("frame").child("middle").child("panel")
     assert vt_rect(wmn, menu_panel).y >= 34.0
@@ -185,7 +203,7 @@ test "edge-aware chrome insets stay inside the safe area for shell and overlays"
 
     let dialog_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
     dialog_state.chrome_rect = Option.Some { value: rect }
-    dialog_state.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    dialog_state.mode = Mode.ConfirmAction { key: vt_container_key("cid-0"), verb: ActionVerb.Remove, name: "ctr-0" }
     let wd = vt_render(move dialog_state, ui.tokens.Theme.Dark)
     let dialog = vt_root().child("confirm_remove_dialog")
     let dialog_panel = dialog.child("center").child("middle").child("panel")
@@ -330,7 +348,7 @@ test "row exposes one contextual primary action, overflow trigger, and optimisti
     assert vt_count_buttons(w, created_row) == 2u64
 
     let pending_state = vt_state(vt_containers(3u64), ThemeMode.Dark)
-    pending_state.pending = Option.Some(PendingAction { id: "cid-0", verb: ActionVerb.Start })
+    pending_state.pending = Option.Some(PendingAction { key: vt_container_key("cid-0"), verb: ActionVerb.Start })
     let wp = vt_render(move pending_state, ui.tokens.Theme.Dark)
     let primary_id = vt_row("cid-0").child("primary_cid-0")
     let .Some(primary_ix) = wp.slab.shown.find(primary_id) else { assert false; return }
@@ -402,17 +420,19 @@ test "exec terminal view and resource section views render cleanly" {
     assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
     assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
 
-    let light = AppState { section: Section.Images, section_text: "docker.io/library/demo:latest  cid  10MB", section_loaded: true, theme_mode: ThemeMode.Light }
+    let images: Vec<Resource> = Vec.new()
+    images.push(Resource.Image { value: Image { Id: "img-1", Reference: "docker.io/library/demo:latest", Size: 10_485_760u64, InUse: false } })
+    let light = vt_state_with_resources(Section.Images, move images, ThemeMode.Light)
     let wl = vt_render(move light, ui.tokens.Theme.Light)
     let section = vt_main().child("section_view")
-    assert wl.slab.v.decl.find(section.child("section_panel").child("section_scroll").child("section_text")) is .Some(_)
+    assert wl.slab.v.decl.find(section.child("section_scroll").child("row_img-1")) is .Some(_)
     assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
     assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
 }
 
 test "confirm remove dialog renders destructive actions and cancel" {
     let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
-    s.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    s.mode = Mode.ConfirmAction { key: vt_container_key("cid-0"), verb: ActionVerb.Remove, name: "ctr-0" }
     let w = vt_render(move s, ui.tokens.Theme.Dark)
     let dialog = vt_root().child("confirm_remove_dialog")
     let panel = dialog.child("center").child("middle").child("panel")
@@ -427,7 +447,7 @@ test "confirm remove dialog renders destructive actions and cancel" {
     assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
 
     let sl = vt_state(vt_containers(3u64), ThemeMode.Light)
-    sl.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+    sl.mode = Mode.ConfirmAction { key: vt_container_key("cid-0"), verb: ActionVerb.Remove, name: "ctr-0" }
     let wl = vt_render(move sl, ui.tokens.Theme.Light)
     assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
     assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
@@ -435,7 +455,7 @@ test "confirm remove dialog renders destructive actions and cancel" {
 
 test "row menu popover renders actions and hides invalid exec/restart" {
     let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
-    s.overlay = Overlay.RowMenu { id: "cid-0" }
+    s.overlay = Overlay.RowMenu { key: vt_container_key("cid-0") }
     let w = vt_render(move s, ui.tokens.Theme.Dark)
     let menu = vt_root().child("row_menu")
     let panel = menu.child("frame").child("middle").child("panel")
@@ -453,19 +473,19 @@ test "row menu popover renders actions and hides invalid exec/restart" {
     assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
 
     let exited = vt_state(vt_containers(3u64), ThemeMode.Dark)
-    exited.overlay = Overlay.RowMenu { id: "cid-1" }
+    exited.overlay = Overlay.RowMenu { key: vt_container_key("cid-1") }
     let we = vt_render(move exited, ui.tokens.Theme.Dark)
     assert we.slab.v.decl.find(panel.child("menu_exec")) is .None
     assert we.slab.v.decl.find(panel.child("menu_restart")) is .Some(_)
 
     let created = vt_state(vt_containers(3u64), ThemeMode.Dark)
-    created.overlay = Overlay.RowMenu { id: "cid-2" }
+    created.overlay = Overlay.RowMenu { key: vt_container_key("cid-2") }
     let wc = vt_render(move created, ui.tokens.Theme.Dark)
     assert wc.slab.v.decl.find(panel.child("menu_exec")) is .None
     assert wc.slab.v.decl.find(panel.child("menu_restart")) is .None
 
     let light = vt_state(vt_containers(3u64), ThemeMode.Light)
-    light.overlay = Overlay.RowMenu { id: "cid-0" }
+    light.overlay = Overlay.RowMenu { key: vt_container_key("cid-0") }
     let wl = vt_render(move light, ui.tokens.Theme.Light)
     assert vt_low_contrast(wl, ui.tokens.Theme.Light) == 0u64
     assert ui.lint_layout(wl, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
@@ -490,9 +510,9 @@ test "palette overlay renders and Cmd-K / Ctrl-K route with arrows, enter, escap
     filtered_state.overlay = Overlay.Palette { state: move ps }
     let wf = vt_render(move filtered_state, ui.tokens.Theme.Light)
     let flist = vt_root().child("palette").child("frame").child("middle").child("panel").child("palette_list_wrap").child("palette_list")
-    assert wf.slab.v.decl.find(flist.child("cmd_11")) is .Some(_)
-    assert wf.slab.v.decl.find(flist.child("cmd_19")) is .Some(_)
-    assert wf.slab.v.decl.find(flist.child("cmd_26")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_12")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_20")) is .Some(_)
+    assert wf.slab.v.decl.find(flist.child("cmd_27")) is .Some(_)
     assert wf.slab.v.decl.find(flist.child("cmd_0")) is .None
     assert vt_low_contrast(wf, ui.tokens.Theme.Light) == 0u64
     assert ui.lint_layout(wf, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
@@ -591,26 +611,27 @@ test "optimistic actions and refresh validation helpers are pure and preserve st
     assert optimistic_verb_label(ActionVerb.Remove) == "removing"
     assert optimistic_action_label(ActionVerb.Start) == "Starting…"
     assert optimistic_action_label(ActionVerb.Remove) == "Removing…"
-    assert action_valid_for_state(ActionVerb.Start, "exited")
-    assert !action_valid_for_state(ActionVerb.Start, "running")
-    assert action_valid_for_state(ActionVerb.Stop, "running")
-    assert !action_valid_for_state(ActionVerb.Stop, "created")
-    assert action_valid_for_state(ActionVerb.Restart, "exited")
-    assert !action_valid_for_state(ActionVerb.Restart, "created")
-    assert action_valid_for_state(ActionVerb.Remove, "running")
-    assert action_valid_for_state(ActionVerb.Remove, "created")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Start, "exited")
+    assert !action_allowed(ResourceKind.Container, ActionVerb.Start, "running")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Stop, "running")
+    assert !action_allowed(ResourceKind.Container, ActionVerb.Stop, "created")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Restart, "exited")
+    assert !action_allowed(ResourceKind.Container, ActionVerb.Restart, "created")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Remove, "running")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Remove, "created")
     assert primary_verb_for_state("running") == ActionVerb.Stop
     assert primary_verb_for_state("exited") == ActionVerb.Start
-    let pending = PendingAction { id: "cid-0", verb: ActionVerb.Stop }
-    assert active_pending_verb(Option.Some(pending), "cid-0") is .Some(ActionVerb.Stop)
-    assert active_pending_verb(Option.None, "cid-0") is .None
+    let pending = PendingAction { key: vt_container_key("cid-0"), verb: ActionVerb.Stop }
+    assert active_pending_verb(Option.Some(pending), vt_container_key("cid-0")) is .Some(ActionVerb.Stop)
+    assert active_pending_verb(Option.None, vt_container_key("cid-0")) is .None
 
     let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
     let cmds = ui.Cmds.new<Msg>()
-    begin_pending_action(mut s, "cid-1", ActionVerb.Start, mut cmds)
+    begin_pending_action(mut s, vt_container_key("cid-1"), ActionVerb.Start, mut cmds)
     match s.pending {
         .Some(p) => {
-            assert p.id == "cid-1"
+            assert p.key.kind is ResourceKind.Container
+            assert p.key.id == "cid-1"
             assert p.verb is ActionVerb.Start
         }
         .None => assert false
@@ -623,8 +644,9 @@ test "optimistic actions and refresh validation helpers are pure and preserve st
                 assert delay_ns == 16_000_000u64
                 assert delay_ns < 100_000_000u64
                 match msg {
-                    Msg.ActionFinish { id, verb } => {
-                        assert id == "cid-1"
+                    Msg.ActionFinish { key, verb } => {
+                        assert key.kind is ResourceKind.Container
+                        assert key.id == "cid-1"
                         assert verb is ActionVerb.Start
                     }
                     _ => assert false
@@ -635,10 +657,10 @@ test "optimistic actions and refresh validation helpers are pure and preserve st
         .None => assert false
     }
     let duplicate_cmds = ui.Cmds.new<Msg>()
-    begin_pending_action(mut s, "cid-0", ActionVerb.Stop, mut duplicate_cmds)
+    begin_pending_action(mut s, vt_container_key("cid-0"), ActionVerb.Stop, mut duplicate_cmds)
     assert duplicate_cmds.len() == 0u64
     match s.pending {
-        .Some(p) => assert p.id == "cid-1"
+        .Some(p) => assert p.key.id == "cid-1"
         .None => assert false
     }
 
@@ -646,7 +668,8 @@ test "optimistic actions and refresh validation helpers are pure and preserve st
     assert !refresh_starts_loading(UiState.Loading)
     assert !refresh_starts_loading(UiState.Error { msg: "down" })
     let containers = vt_containers(3u64)
-    let kept_mode = mode_after_refresh(Mode.Inspect { id: "cid-0", name: "ctr-0", tab: InspectorTab.Logs, text: "logs" }, containers)
+    let empty_resources: Vec<Resource> = Vec.new()
+    let kept_mode = mode_after_refresh(Mode.Inspect { id: "cid-0", name: "ctr-0", tab: InspectorTab.Logs, text: "logs" }, containers, empty_resources)
     match kept_mode {
         Mode.Inspect { id, name, tab, text } => {
             assert id == "cid-0" && name == "ctr-0" && text == "logs"
@@ -654,23 +677,23 @@ test "optimistic actions and refresh validation helpers are pure and preserve st
         }
         _ => assert false
     }
-    let dropped_mode = mode_after_refresh(Mode.Inspect { id: "missing", name: "x", tab: InspectorTab.Metrics, text: "m" }, containers)
+    let dropped_mode = mode_after_refresh(Mode.Inspect { id: "missing", name: "x", tab: InspectorTab.Metrics, text: "m" }, containers, empty_resources)
     assert dropped_mode is Mode.Browse
-    let kept_confirm = mode_after_refresh(Mode.ConfirmRemove { id: "cid-2", name: "ctr-2" }, containers)
+    let kept_confirm = mode_after_refresh(Mode.ConfirmAction { key: vt_container_key("cid-2"), verb: ActionVerb.Remove, name: "ctr-2" }, containers, empty_resources)
     match kept_confirm {
-        Mode.ConfirmRemove { id, name } => assert id == "cid-2" && name == "ctr-2"
+        Mode.ConfirmAction { key, verb, name } => assert key.id == "cid-2" && verb is ActionVerb.Remove && name == "ctr-2"
         _ => assert false
     }
-    let dropped_confirm = mode_after_refresh(Mode.ConfirmRemove { id: "missing", name: "x" }, containers)
+    let dropped_confirm = mode_after_refresh(Mode.ConfirmAction { key: vt_container_key("missing"), verb: ActionVerb.Remove, name: "x" }, containers, empty_resources)
     assert dropped_confirm is Mode.Browse
-    let kept_overlay = overlay_after_refresh(Overlay.RowMenu { id: "cid-1" }, containers)
+    let kept_overlay = overlay_after_refresh(Overlay.RowMenu { key: vt_container_key("cid-1") }, containers, empty_resources)
     match kept_overlay {
-        Overlay.RowMenu { id } => assert id == "cid-1"
+        Overlay.RowMenu { key } => assert key.id == "cid-1"
         _ => assert false
     }
-    let dropped_overlay = overlay_after_refresh(Overlay.RowMenu { id: "missing" }, containers)
+    let dropped_overlay = overlay_after_refresh(Overlay.RowMenu { key: vt_container_key("missing") }, containers, empty_resources)
     assert dropped_overlay is Overlay.None
-    let kept_palette = overlay_after_refresh(Overlay.Palette { state: PaletteState {} }, containers)
+    let kept_palette = overlay_after_refresh(Overlay.Palette { state: PaletteState {} }, containers, empty_resources)
     assert kept_palette is Overlay.Palette { .. }
     cleanup_state(move s)
 }
@@ -733,7 +756,7 @@ test "real update routes palette, guards invalid exec, and starts optimistic pen
             on(mut s, Msg.PaletteRun, mut cmds_run)
             assert s.theme_mode is ThemeMode.Light
             assert s.overlay is Overlay.None
-            s.mode = Mode.ConfirmRemove { id: "cid-0", name: "ctr-0" }
+            s.mode = Mode.ConfirmAction { key: vt_container_key("cid-0"), verb: ActionVerb.Remove, name: "ctr-0" }
             let cmds_guard = ui.Cmds.new<Msg>()
             on(mut s, Msg.PaletteOpen, mut cmds_guard)
             assert s.overlay is Overlay.None
@@ -743,10 +766,10 @@ test "real update routes palette, guards invalid exec, and starts optimistic pen
             assert s.mode is Mode.Browse
             assert s.exec_seq == 0u64
             let cmds_start = ui.Cmds.new<Msg>()
-            on(mut s, Msg.Start { id: "cid-1" }, mut cmds_start)
+            on(mut s, Msg.Action { key: vt_container_key("cid-1"), verb: ActionVerb.Start }, mut cmds_start)
             assert cmds_start.len() == 1u64
             match s.pending {
-                .Some(p) => assert p.id == "cid-1" && p.verb is ActionVerb.Start
+                .Some(p) => assert p.key.kind is ResourceKind.Container && p.key.id == "cid-1" && p.verb is ActionVerb.Start
                 .None => assert false
             }
             cleanup_state(move s)
@@ -1006,7 +1029,7 @@ fn vt_visual_snapshot(name: str) -> str {
     }
     if name == "row-menu-dark" {
         let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
-        s.overlay = Overlay.RowMenu { id: "cid-0" }
+        s.overlay = Overlay.RowMenu { key: vt_container_key("cid-0") }
         let w = vt_render(move s, ui.tokens.Theme.Dark)
         return vt_scene_snapshot(w)
     }
@@ -1070,7 +1093,7 @@ test "visual regression baselines match approved snapshots" {
 test "palette commands cover every container action and globals with case-insensitive filtering" {
     let s = vt_state(vt_containers(3u64), ThemeMode.Dark)
     let commands = palette_commands(s)
-    assert commands.len() == 29u64
+    assert commands.len() == 30u64
     let has_label = for c in commands { if c.label == "Refresh" { break true } } else { false }
     assert has_label
     let has_images = for c in commands { if c.label == "Go to Images" { break true } } else { false }
@@ -1873,4 +1896,712 @@ test "sample worker cancels a slow run promptly without an event" {
             std.sync.Sink.release<SampleEvent>(move events_sink)
         }
     }
+}
+
+fn vt_image_resources() -> Vec<Resource> {
+    let out: Vec<Resource> = Vec.new()
+    out.push(Resource.Image { value: Image { Id: "img-1", Reference: "docker.io/library/alpine:latest", Size: 10_485_760u64, InUse: true } })
+    out.push(Resource.Image { value: Image { Id: "img-2", Reference: "docker.io/library/nginx:latest", Size: 2_097_152u64, InUse: false } })
+    out
+}
+
+fn vt_pod_resources() -> Vec<Resource> {
+    let out: Vec<Resource> = Vec.new()
+    out.push(Resource.Pod { value: Pod { Id: "pod-1", Name: "webpod", State: "running", Status: "Running", Containers: 2u64, Networks: "podman, bridge" } })
+    out.push(Resource.Pod { value: Pod { Id: "pod-2", Name: "idle", State: "created", Status: "Created", Containers: 0u64, Networks: "" } })
+    out
+}
+
+fn vt_volume_resources() -> Vec<Resource> {
+    let out: Vec<Resource> = Vec.new()
+    out.push(Resource.Volume { value: Volume { Name: "data", Driver: "local", Mountpoint: "/data", InUse: true } })
+    out.push(Resource.Volume { value: Volume { Name: "scratch", Driver: "local", Mountpoint: "/scratch", InUse: false } })
+    out
+}
+
+fn vt_network_resources() -> Vec<Resource> {
+    let out: Vec<Resource> = Vec.new()
+    out.push(Resource.Network { value: Network { Id: "net-1", Name: "podman", Driver: "bridge", Subnet: "10.88.0.0/16" } })
+    out.push(Resource.Network { value: Network { Id: "net-2", Name: "isolated", Driver: "bridge", Subnet: "" } })
+    out
+}
+
+fn vt_has_verb_cmd(commands: Vec<PaletteCommand>, label: str, kind: ResourceKind, id: str, verb: ActionVerb) -> bool {
+    for c in commands {
+        if c.label == label {
+            match c.action {
+                PaletteAction.Verb { key, verb: v } => {
+                    return key.kind == kind && key.id == id && v == verb
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+test "palette contributes resource commands keyed by kind and id for each non-container section" {
+    let s = AppState {}
+    s.state = UiState.Running { containers: Vec.new<Container>() }
+    s.section_loaded = true
+    s.section = Section.Images
+    s.resources = vt_image_resources()
+    let image_cmds = palette_commands(s)
+    assert vt_has_cmd(image_cmds, "Pull image")
+    assert vt_has_verb_cmd(image_cmds, "Remove docker.io/library/alpine:latest", ResourceKind.Image, "img-1", ActionVerb.Remove)
+    assert vt_has_verb_cmd(image_cmds, "Remove docker.io/library/nginx:latest", ResourceKind.Image, "img-2", ActionVerb.Remove)
+    assert !vt_has_cmd(image_cmds, "Start docker.io/library/alpine:latest")
+    assert !vt_has_cmd(image_cmds, "Details docker.io/library/alpine:latest")
+    cleanup_state(move s)
+
+    let pod_state = AppState {}
+    pod_state.state = UiState.Running { containers: Vec.new<Container>() }
+    pod_state.section_loaded = true
+    pod_state.section = Section.Pods
+    pod_state.resources = vt_pod_resources()
+    let pod_cmds = palette_commands(pod_state)
+    assert vt_has_verb_cmd(pod_cmds, "Stop webpod", ResourceKind.Pod, "pod-1", ActionVerb.Stop)
+    assert vt_has_verb_cmd(pod_cmds, "Restart webpod", ResourceKind.Pod, "pod-1", ActionVerb.Restart)
+    assert vt_has_verb_cmd(pod_cmds, "Remove webpod", ResourceKind.Pod, "pod-1", ActionVerb.Remove)
+    assert vt_has_verb_cmd(pod_cmds, "Start idle", ResourceKind.Pod, "pod-2", ActionVerb.Start)
+    assert vt_has_verb_cmd(pod_cmds, "Remove idle", ResourceKind.Pod, "pod-2", ActionVerb.Remove)
+    assert !vt_has_cmd(pod_cmds, "Stop idle")
+    assert !vt_has_cmd(pod_cmds, "Restart idle")
+    cleanup_state(move pod_state)
+
+    let volume_state = AppState {}
+    volume_state.state = UiState.Running { containers: Vec.new<Container>() }
+    volume_state.section_loaded = true
+    volume_state.section = Section.Volumes
+    volume_state.resources = vt_volume_resources()
+    let volume_cmds = palette_commands(volume_state)
+    assert vt_has_verb_cmd(volume_cmds, "Remove data", ResourceKind.Volume, "data", ActionVerb.Remove)
+    assert vt_has_verb_cmd(volume_cmds, "Remove scratch", ResourceKind.Volume, "scratch", ActionVerb.Remove)
+    cleanup_state(move volume_state)
+
+    let network_state = AppState {}
+    network_state.state = UiState.Running { containers: Vec.new<Container>() }
+    network_state.section_loaded = true
+    network_state.section = Section.Networks
+    network_state.resources = vt_network_resources()
+    let network_cmds = palette_commands(network_state)
+    assert vt_has_verb_cmd(network_cmds, "Remove podman", ResourceKind.Network, "podman", ActionVerb.Remove)
+    assert vt_has_verb_cmd(network_cmds, "Remove isolated", ResourceKind.Network, "isolated", ActionVerb.Remove)
+    cleanup_state(move network_state)
+}
+
+test "resource section workspaces render typed rows for images pods volumes and networks" {
+    for th in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+        let mode = if th is ui.tokens.Theme.Dark { ThemeMode.Dark } else { ThemeMode.Light }
+
+        let image_state = vt_state_with_resources(Section.Images, vt_image_resources(), mode)
+        let wi = vt_render(move image_state, th)
+        let iv = vt_main().child("section_view")
+        assert wi.slab.v.decl.find(iv.child("section_header").child("section_title")) is .Some(_)
+        assert wi.slab.v.decl.find(iv.child("section_header").child("section_count")) is .Some(_)
+        assert wi.slab.v.decl.find(iv.child("section_toolbar").child("section_toolbar_actions").child("pull_image")) is .Some(_)
+        assert wi.slab.v.decl.find(iv.child("section_scroll").child("row_img-1")) is .Some(_)
+        assert wi.slab.v.decl.find(iv.child("section_scroll").child("row_img-2")) is .Some(_)
+        assert wi.slab.v.decl.find(iv.child("section_scroll").child("row_img-1").child("overflow_img-1")) is .Some(_)
+        assert wi.slab.v.decl.find(iv.child("section_scroll").child("row_img-1").child("primary_img-1")) is .None
+        assert vt_has_text(wi, "in use")
+        assert vt_low_contrast(wi, th) == 0u64
+        assert ui.lint_layout(wi, ui.LayoutLintConfig { theme: th }).len() == 0u64
+
+        let pod_state = vt_state_with_resources(Section.Pods, vt_pod_resources(), mode)
+        let wp = vt_render(move pod_state, th)
+        let pv = vt_main().child("section_view")
+        assert wp.slab.v.decl.find(pv.child("section_scroll").child("row_pod-1").child("primary_pod-1")) is .Some(_)
+        assert wp.slab.v.decl.find(pv.child("section_scroll").child("row_pod-1").child("overflow_pod-1")) is .Some(_)
+        assert wp.slab.v.decl.find(pv.child("section_scroll").child("row_pod-2").child("primary_pod-2")) is .Some(_)
+        assert vt_has_text(wp, "Stop")
+        assert vt_has_text(wp, "Start")
+        assert vt_has_text(wp, "2 containers")
+        assert vt_low_contrast(wp, th) == 0u64
+        assert ui.lint_layout(wp, ui.LayoutLintConfig { theme: th }).len() == 0u64
+
+        let volume_state = vt_state_with_resources(Section.Volumes, vt_volume_resources(), mode)
+        let wv = vt_render(move volume_state, th)
+        let vv = vt_main().child("section_view")
+        assert wv.slab.v.decl.find(vv.child("section_scroll").child("row_data").child("overflow_data")) is .Some(_)
+        assert wv.slab.v.decl.find(vv.child("section_scroll").child("row_scratch").child("overflow_scratch")) is .Some(_)
+        assert vt_has_text(wv, "/data")
+        assert vt_low_contrast(wv, th) == 0u64
+        assert ui.lint_layout(wv, ui.LayoutLintConfig { theme: th }).len() == 0u64
+
+        let network_state = vt_state_with_resources(Section.Networks, vt_network_resources(), mode)
+        let wn = vt_render(move network_state, th)
+        let nv = vt_main().child("section_view")
+        assert wn.slab.v.decl.find(nv.child("section_scroll").child("row_podman").child("overflow_podman")) is .Some(_)
+        assert wn.slab.v.decl.find(nv.child("section_scroll").child("row_isolated").child("overflow_isolated")) is .Some(_)
+        assert vt_has_text(wn, "10.88.0.0/16")
+        assert vt_has_text(wn, "net-1")
+        assert vt_low_contrast(wn, th) == 0u64
+        assert ui.lint_layout(wn, ui.LayoutLintConfig { theme: th }).len() == 0u64
+    }
+}
+
+test "resource pending state and pull progress render optimistic labels and cancel" {
+    let images = vt_image_resources()
+    let s = vt_state_with_resources(Section.Images, images, ThemeMode.Dark)
+    s.pending = Option.Some(PendingAction { key: vt_key(ResourceKind.Image, "img-1"), verb: ActionVerb.Remove })
+    let w = vt_render(move s, ui.tokens.Theme.Dark)
+    let row = vt_main().child("section_view").child("section_scroll").child("row_img-1")
+    assert w.slab.v.decl.find(row.child("summary_img-1").child("primary_line_img-1").child("state_img-1")) is .Some(_)
+    assert vt_has_text(w, "removing")
+    let overflow_id = row.child("overflow_img-1")
+    let .Some(ix) = w.slab.shown.find(overflow_id) else { assert false; return }
+    assert w.slab.shown.style[ix].bg == .Some(tokens_for(ThemeMode.Dark).surface_hover)
+    assert vt_low_contrast(w, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let pull_state = vt_state_with_resources(Section.Images, vt_image_resources(), ThemeMode.Dark)
+    pull_state.pending = Option.Some(PendingAction {
+        key: vt_key(ResourceKind.Image, "docker.io/library/alpine:latest")
+        verb: ActionVerb.Pull
+        progress: "Pulling docker.io/library/alpine:latest…"
+        cancellable: true
+    })
+    let wp = vt_render(move pull_state, ui.tokens.Theme.Dark)
+    let toolbar = vt_main().child("section_view").child("section_toolbar")
+    assert wp.slab.v.decl.find(toolbar.child("pull_pending").child("pull_progress")) is .Some(_)
+    assert wp.slab.v.decl.find(toolbar.child("pull_pending").child("pull_abort")) is .Some(_)
+    assert vt_has_text(wp, "Pulling docker.io/library/alpine:latest…")
+    assert vt_low_contrast(wp, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wp, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let cancelling = vt_state_with_resources(Section.Images, vt_image_resources(), ThemeMode.Dark)
+    cancelling.pending = Option.Some(PendingAction {
+        key: vt_key(ResourceKind.Image, "docker.io/library/alpine:latest")
+        verb: ActionVerb.Pull
+        progress: "Cancelling…"
+        cancellable: false
+    })
+    let wc = vt_render(move cancelling, ui.tokens.Theme.Dark)
+    let abort_id = vt_main().child("section_view").child("section_toolbar").child("pull_pending").child("pull_abort")
+    let .Some(aix) = wc.slab.shown.find(abort_id) else { assert false; return }
+    assert wc.slab.shown.style[aix].bg == .Some(tokens_for(ThemeMode.Dark).surface_hover)
+    assert vt_has_text(wc, "Cancelling…")
+}
+
+test "resource empty states render headings and actions" {
+    let images = vt_state_with_resources(Section.Images, Vec.new<Resource>(), ThemeMode.Dark)
+    let wi = vt_render(move images, ui.tokens.Theme.Dark)
+    assert vt_has_text(wi, "No images")
+    let empty = vt_main().child("section_view").child("empty_state")
+    assert wi.slab.v.decl.find(empty) is .Some(_)
+    assert wi.slab.v.decl.find(empty.child("empty_action")) is .Some(_)
+    assert vt_low_contrast(wi, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wi, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let pods = vt_state_with_resources(Section.Pods, Vec.new<Resource>(), ThemeMode.Light)
+    let wp = vt_render(move pods, ui.tokens.Theme.Light)
+    assert vt_has_text(wp, "No pods")
+    assert vt_low_contrast(wp, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wp, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+
+    let volumes = vt_state_with_resources(Section.Volumes, Vec.new<Resource>(), ThemeMode.Dark)
+    let wv = vt_render(move volumes, ui.tokens.Theme.Dark)
+    assert vt_has_text(wv, "No volumes")
+    let networks = vt_state_with_resources(Section.Networks, Vec.new<Resource>(), ThemeMode.Dark)
+    let wn = vt_render(move networks, ui.tokens.Theme.Dark)
+    assert vt_has_text(wn, "No networks")
+}
+
+test "resource row menus expose state-guarded verbs from the matrix" {
+    let image_state = vt_state_with_resources(Section.Images, vt_image_resources(), ThemeMode.Dark)
+    image_state.overlay = Overlay.RowMenu { key: vt_key(ResourceKind.Image, "img-1") }
+    let wi = vt_render(move image_state, ui.tokens.Theme.Dark)
+    let imenu = vt_row_menu_panel()
+    assert wi.slab.v.decl.find(imenu.child("menu_remove")) is .Some(_)
+    assert wi.slab.v.decl.find(imenu.child("menu_restart")) is .None
+    assert wi.slab.v.decl.find(imenu.child("menu_start")) is .None
+    assert wi.slab.v.decl.find(imenu.child("menu_exec")) is .None
+    let remove_id = imenu.child("menu_remove")
+    let .Some(rix) = wi.slab.shown.find(remove_id) else { assert false; return }
+    assert wi.slab.shown.style[rix].bg == .Some(tokens_for(ThemeMode.Dark).danger_bg)
+    assert vt_low_contrast(wi, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wi, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let pod_state = vt_state_with_resources(Section.Pods, vt_pod_resources(), ThemeMode.Dark)
+    pod_state.overlay = Overlay.RowMenu { key: vt_key(ResourceKind.Pod, "pod-1") }
+    let wp = vt_render(move pod_state, ui.tokens.Theme.Dark)
+    assert wp.slab.v.decl.find(imenu.child("menu_restart")) is .Some(_)
+    assert wp.slab.v.decl.find(imenu.child("menu_remove")) is .Some(_)
+    assert wp.slab.v.decl.find(imenu.child("menu_start")) is .None
+    assert wp.slab.v.decl.find(imenu.child("menu_stop")) is .None
+
+    let created_pod = vt_state_with_resources(Section.Pods, vt_pod_resources(), ThemeMode.Dark)
+    created_pod.overlay = Overlay.RowMenu { key: vt_key(ResourceKind.Pod, "pod-2") }
+    let wc = vt_render(move created_pod, ui.tokens.Theme.Dark)
+    assert wc.slab.v.decl.find(imenu.child("menu_restart")) is .None
+    assert wc.slab.v.decl.find(imenu.child("menu_remove")) is .Some(_)
+
+    let volume_state = vt_state_with_resources(Section.Volumes, vt_volume_resources(), ThemeMode.Dark)
+    volume_state.overlay = Overlay.RowMenu { key: vt_key(ResourceKind.Volume, "data") }
+    let wv = vt_render(move volume_state, ui.tokens.Theme.Dark)
+    assert wv.slab.v.decl.find(imenu.child("menu_remove")) is .Some(_)
+
+    let network_state = vt_state_with_resources(Section.Networks, vt_network_resources(), ThemeMode.Dark)
+    network_state.overlay = Overlay.RowMenu { key: vt_key(ResourceKind.Network, "podman") }
+    let wn = vt_render(move network_state, ui.tokens.Theme.Dark)
+    assert wn.slab.v.decl.find(imenu.child("menu_remove")) is .Some(_)
+}
+
+test "generic confirm dialog explains each resource removal policy" {
+    let image_state = vt_state_with_resources(Section.Images, vt_image_resources(), ThemeMode.Dark)
+    image_state.mode = Mode.ConfirmAction { key: vt_key(ResourceKind.Image, "img-1"), verb: ActionVerb.Remove, name: "docker.io/library/alpine:latest" }
+    let wi = vt_render(move image_state, ui.tokens.Theme.Dark)
+    let dialog = vt_root().child("confirm_remove_dialog")
+    let panel = dialog.child("center").child("middle").child("panel")
+    assert wi.slab.v.decl.find(panel.child("title")) is .Some(_)
+    assert wi.slab.v.decl.find(panel.child("confirm_actions").child("cancel_remove")) is .Some(_)
+    assert wi.slab.v.decl.find(panel.child("confirm_actions").child("confirm_remove")) is .Some(_)
+    assert vt_has_text(wi, "cascades")
+    assert vt_has_text(wi, "containers")
+    assert vt_low_contrast(wi, ui.tokens.Theme.Dark) == 0u64
+    assert ui.lint_layout(wi, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark }).len() == 0u64
+
+    let volume_state = vt_state_with_resources(Section.Volumes, vt_volume_resources(), ThemeMode.Dark)
+    volume_state.mode = Mode.ConfirmAction { key: vt_key(ResourceKind.Volume, "data"), verb: ActionVerb.Remove, name: "data" }
+    let wv = vt_render(move volume_state, ui.tokens.Theme.Dark)
+    assert vt_has_text(wv, "refused")
+    assert vt_has_text(wv, "in use")
+
+    let pod_state = vt_state_with_resources(Section.Pods, vt_pod_resources(), ThemeMode.Dark)
+    pod_state.mode = Mode.ConfirmAction { key: vt_key(ResourceKind.Pod, "pod-1"), verb: ActionVerb.Remove, name: "webpod" }
+    let wp = vt_render(move pod_state, ui.tokens.Theme.Dark)
+    assert vt_has_text(wp, "cascades")
+    assert vt_has_text(wp, "its containers")
+
+    let network_state = vt_state_with_resources(Section.Networks, vt_network_resources(), ThemeMode.Dark)
+    network_state.mode = Mode.ConfirmAction { key: vt_key(ResourceKind.Network, "podman"), verb: ActionVerb.Remove, name: "podman" }
+    let wn = vt_render(move network_state, ui.tokens.Theme.Light)
+    assert vt_has_text(wn, "Force")
+    assert vt_has_text(wn, "attached containers")
+    assert vt_low_contrast(wn, ui.tokens.Theme.Light) == 0u64
+    assert ui.lint_layout(wn, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light }).len() == 0u64
+}
+
+test "pull dialog renders reference field and cancel/pull actions across themes" {
+    for th in [ui.tokens.Theme.Dark, ui.tokens.Theme.Light] {
+        let mode = if th is ui.tokens.Theme.Dark { ThemeMode.Dark } else { ThemeMode.Light }
+        let s = vt_state_with_resources(Section.Images, vt_image_resources(), mode)
+        s.mode = Mode.PullImage { field: ui.TextField { value: "docker.io/library/alpine:latest" } }
+        let w = vt_render(move s, th)
+        let panel = vt_root().child("pull_image_dialog").child("center").child("middle").child("panel")
+        assert w.slab.v.decl.find(panel.child("pull_reference")) is .Some(_)
+        assert w.slab.v.decl.find(pull_reference_key()) is .Some(_)
+        assert w.slab.v.decl.find(panel.child("pull_actions").child("pull_cancel")) is .Some(_)
+        assert w.slab.v.decl.find(panel.child("pull_actions").child("pull_submit")) is .Some(_)
+        assert vt_low_contrast(w, th) == 0u64
+        assert ui.lint_layout(w, ui.LayoutLintConfig { theme: th }).len() == 0u64
+    }
+}
+
+test "real update routes generic actions confirmations pull dialog and oversights" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess } {
+            let s = AppState {}
+            s.state = UiState.Running { containers: Vec.new<Container>() }
+            s.section = Section.Images
+            s.resources = vt_image_resources()
+            s.section_loaded = true
+
+            let cmds_remove = ui.Cmds.new<Msg>()
+            on(mut s, Msg.Action { key: vt_key(ResourceKind.Image, "img-1"), verb: ActionVerb.Remove }, mut cmds_remove)
+            assert cmds_remove.len() == 0u64
+            match s.mode {
+                Mode.ConfirmAction { key, verb, name } => {
+                    assert key.kind is ResourceKind.Image && key.id == "img-1"
+                    assert verb is ActionVerb.Remove
+                    assert name == "docker.io/library/alpine:latest"
+                }
+                _ => assert false
+            }
+            let cmds_confirm = ui.Cmds.new<Msg>()
+            on(mut s, Msg.ConfirmAction { key: vt_key(ResourceKind.Image, "img-1"), verb: ActionVerb.Remove }, mut cmds_confirm)
+            assert s.mode is Mode.Browse
+            assert cmds_confirm.len() == 1u64
+            match s.pending {
+                .Some(p) => assert p.key.kind is ResourceKind.Image && p.key.id == "img-1" && p.verb is ActionVerb.Remove
+                .None => assert false
+            }
+            let cmds_dup = ui.Cmds.new<Msg>()
+            on(mut s, Msg.Action { key: vt_key(ResourceKind.Image, "img-2"), verb: ActionVerb.Remove }, mut cmds_dup)
+            assert s.pending is .Some(_)
+            assert !(s.mode is Mode.ConfirmAction { .. })
+
+            // reset state for pull routing
+            s.pending = Option.None
+            s.section = Section.Images
+            s.resources = vt_image_resources()
+            let cmds_open = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PullOpen, mut cmds_open)
+            match s.mode {
+                Mode.PullImage { field } => assert field.value.is_empty()
+                _ => assert false
+            }
+            let cmds_cancel = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PullCancel, mut cmds_cancel)
+            assert s.mode is Mode.Browse
+
+            s.pending = Option.None
+            s.mode = Mode.ConfirmAction { key: vt_key(ResourceKind.Pod, "pod-1"), verb: ActionVerb.Remove, name: "webpod" }
+            let cmds_cancel_action = ui.Cmds.new<Msg>()
+            on(mut s, Msg.CancelAction, mut cmds_cancel_action)
+            assert s.mode is Mode.Browse
+            cleanup_state(move s)
+        }
+    }
+}
+
+test "pull submit progress abort and cancel transitions are keyed and cancellable" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess } {
+            let commands_ch = std.sync.Channel.new<PullCommand>(16u64)
+            let events_ch = std.sync.Channel.new<PullEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                section: Section.Images
+                section_loaded: true
+                pull_commands: Option.Some(commands_ch.sink())
+                pull_events: Option.Some(events_ch)
+            }
+            let open = Mode.PullImage { field: ui.TextField { value: " docker.io/library/alpine:latest " } }
+            s.mode = move open
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PullSubmit, mut cmds)
+            assert s.mode is Mode.Browse
+            assert cmds.len() == 1u64
+            match s.pending {
+                .Some(p) => {
+                    assert p.key.kind is ResourceKind.Image
+                    assert p.key.id == "docker.io/library/alpine:latest"
+                    assert p.verb is ActionVerb.Pull
+                    assert p.progress == "Pulling docker.io/library/alpine:latest…"
+                    assert p.cancellable
+                }
+                .None => assert false
+            }
+            let start_cmd = commands_ch.try_recv()
+            match move start_cmd {
+                .Ok(cmd) => match move cmd {
+                    PullCommand.Start { reference } => assert reference == "docker.io/library/alpine:latest"
+                    _ => assert false
+                }
+                _ => assert false
+            }
+            let _ = events_sink.try_send(PullEvent.Progress { message: "Downloading layer abc" })
+            let cmds_poll = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PullPoll, mut cmds_poll)
+            assert cmds_poll.len() == 1u64
+            match s.pending {
+                .Some(p) => assert p.progress == "Downloading layer abc"
+                .None => assert false
+            }
+            let cmds_abort = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PullAbort, mut cmds_abort)
+            match s.pending {
+                .Some(p) => {
+                    assert p.progress == "Cancelling…"
+                    assert !p.cancellable
+                }
+                .None => assert false
+            }
+            let cancel_cmd = commands_ch.try_recv()
+            match move cancel_cmd {
+                .Ok(cmd) => assert cmd is PullCommand.Cancel
+                _ => assert false
+            }
+            let _ = events_sink.try_send(PullEvent.Progress { message: "late progress" })
+            let _ = events_sink.try_send(PullEvent.Cancelled)
+            let cmds_after = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PullPoll, mut cmds_after)
+            assert s.pending is .None
+            assert cmds_after.len() == 0u64
+            match s.pending {
+                .Some(p) => assert p.progress == "Cancelling…"
+                .None => {}
+            }
+            std.sync.Sink.release<PullEvent>(move events_sink)
+            cleanup_state(move s)
+            std.sync.Channel.release<PullCommand>(move commands_ch)
+        }
+    }
+}
+
+test "pull poll finished and failure reconcile and clear pending" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.Process.Test } {
+            let events_ch = std.sync.Channel.new<PullEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let s = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                section: Section.Images
+                section_loaded: true
+                pull_events: Option.Some(events_ch)
+                pending: Option.Some(pull_pending_for("docker.io/library/alpine:latest"))
+            }
+            let _ = events_sink.try_send(PullEvent.Progress { message: "Writing manifest" })
+            let _ = events_sink.try_send(PullEvent.Finished)
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut s, Msg.PullPoll, mut cmds)
+            assert s.pending is .None
+            assert s.last_action == "pulled"
+            assert s.action_error == ""
+            assert cmds.len() == 0u64
+            assert s.state is UiState.Running { .. }
+            std.sync.Sink.release<PullEvent>(move events_sink)
+            cleanup_state(move s)
+
+            let fail_events_ch = std.sync.Channel.new<PullEvent>(16u64)
+            let fail_sink = fail_events_ch.sink()
+            let fail_state = AppState {
+                state: UiState.Running { containers: Vec.new<Container>() }
+                section: Section.Images
+                section_loaded: true
+                pull_events: Option.Some(fail_events_ch)
+                pending: Option.Some(pull_pending_for("docker.io/library/alpine:latest"))
+            }
+            let _ = fail_sink.try_send(PullEvent.Failed { message: "Error: short-name resolution failed" })
+            let fail_cmds = ui.Cmds.new<Msg>()
+            on(mut fail_state, Msg.PullPoll, mut fail_cmds)
+            assert fail_state.pending is .None
+            assert fail_state.action_error == "Error: short-name resolution failed"
+            assert fail_state.last_action == ""
+            std.sync.Sink.release<PullEvent>(move fail_sink)
+            cleanup_state(move fail_state)
+        }
+    }
+}
+
+test "action finish reconciles fresh list and reports drift without stuck pending" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.Process.Test } {
+            let remove_state = AppState {}
+            remove_state.state = UiState.Running { containers: vt_containers(3u64) }
+            remove_state.pending = Option.Some(PendingAction { key: vt_container_key("cid-1"), verb: ActionVerb.Remove })
+            let cmds = ui.Cmds.new<Msg>()
+            on(mut remove_state, Msg.ActionFinish { key: vt_container_key("cid-1"), verb: ActionVerb.Remove }, mut cmds)
+            assert remove_state.pending is .None
+            assert remove_state.last_action == "removed"
+            assert remove_state.action_error == ""
+            assert remove_state.state is UiState.Running { .. }
+            cleanup_state(move remove_state)
+
+            let start_state = AppState {}
+            start_state.state = UiState.Running { containers: vt_containers(3u64) }
+            start_state.pending = Option.Some(PendingAction { key: vt_container_key("cid-1"), verb: ActionVerb.Start })
+            let cmds2 = ui.Cmds.new<Msg>()
+            on(mut start_state, Msg.ActionFinish { key: vt_container_key("cid-1"), verb: ActionVerb.Start }, mut cmds2)
+            assert start_state.pending is .None
+            assert start_state.last_action == ""
+            assert start_state.action_error.contains("did not take effect")
+            cleanup_state(move start_state)
+
+            let switched = AppState {}
+            switched.state = UiState.Running { containers: Vec.new<Container>() }
+            switched.section = Section.Images
+            let pod_key = ResourceKey { kind: ResourceKind.Pod, id: "pod-1" }
+            switched.pending = Option.Some(PendingAction { key: pod_key.clone(), verb: ActionVerb.Start })
+            let cmds3 = ui.Cmds.new<Msg>()
+            on(mut switched, Msg.ActionFinish { key: pod_key, verb: ActionVerb.Start }, mut cmds3)
+            assert switched.pending is .None
+            assert switched.last_action == "started"
+            assert switched.action_error == ""
+            cleanup_state(move switched)
+        }
+    }
+}
+
+test "pull worker streams progress and finishes with the real reference" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-pull-success")?
+            let log = std.path.join(td.path(), "podman.log")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\necho \"$$*\" >> '${log}'\nif [ \"$$1\" = \"pull\" ]; then\n  echo 'Pulling alpine'\n  sleep 0.05\n  echo 'Downloading layer abc'\n  sleep 0.05\n  echo 'Done'\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<PullCommand>(16u64)
+            let commands_sink = commands_ch.sink()
+            let events_ch = std.sync.Channel.new<PullEvent>(64u64)
+            let events_sink = events_ch.sink()
+            let cancel = std.tasks.CancelSource.new()
+            let finished = false
+            let saw_progress = false
+            let failed = false
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    pull_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let _ = commands_sink.try_send(PullCommand.Start { reference: "docker.io/library/alpine:latest" })
+                let attempts: u64 = 0u64
+                while !finished && !failed && attempts < 500u64 {
+                    let recv_res = events_ch.try_recv()
+                    match move recv_res {
+                        .Ok(ev) => match ev {
+                            PullEvent.Progress { message } => {
+                                if message.contains("Downloading layer") || message.contains("Pulling alpine") {
+                                    saw_progress = true
+                                }
+                            }
+                            PullEvent.Finished => { finished = true }
+                            PullEvent.Failed { message: _ } => { failed = true }
+                            PullEvent.Cancelled => { failed = true }
+                        }
+                        .Err(.Empty) => std.sys.Clock.sleep(std.time.millis(5i64)),
+                        .Err(.Closed) => { failed = true }
+                    }
+                    attempts += 1u64
+                }
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            assert finished && !failed
+            assert saw_progress
+            let log_text: str = vt_read_log(log)
+            assert log_text.contains("pull docker.io/library/alpine:latest")
+            std.sync.Sink.release<PullCommand>(move commands_sink)
+            std.sync.Channel.release<PullCommand>(move commands_ch)
+            std.sync.Sink.release<PullEvent>(move events_sink)
+            std.sync.Channel.release<PullEvent>(move events_ch)
+        }
+    }
+}
+
+test "pull worker aborts the child process on cancel" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-pull-cancel")?
+            let started = std.path.join(td.path(), "started")
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"pull\" ]; then\n  : > '${started}'\n  sleep 5\n  exit 0\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<PullCommand>(16u64)
+            let commands_sink = commands_ch.sink()
+            let events_ch = std.sync.Channel.new<PullEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let cancel = std.tasks.CancelSource.new()
+            let cancelled = false
+            let before: u64 = 0u64
+            let elapsed: u64 = 0u64
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    pull_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let _ = commands_sink.try_send(PullCommand.Start { reference: "docker.io/library/alpine:latest" })
+                let attempts: u64 = 0u64
+                while attempts < 300u64 {
+                    if std.sys.Fs.exists(started) ?? false {
+                        break
+                    }
+                    std.sys.Clock.sleep(std.time.millis(10i64))
+                    attempts += 1u64
+                }
+                assert std.sys.Fs.exists(started) ?? false
+                before = std.sys.Clock.now()
+                let _ = commands_sink.try_send(PullCommand.Cancel)
+                let polls: u64 = 0u64
+                while !cancelled && polls < 300u64 {
+                    let recv_res = events_ch.try_recv()
+                    match move recv_res {
+                        .Ok(ev) => match ev {
+                            PullEvent.Cancelled => { cancelled = true }
+                            PullEvent.Failed { message: _ } => { cancelled = true }
+                            _ => {}
+                        }
+                        .Err(.Empty) => std.sys.Clock.sleep(std.time.millis(10i64)),
+                        .Err(.Closed) => break,
+                    }
+                    polls += 1u64
+                }
+                elapsed = std.sys.Clock.now() - before
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            assert cancelled
+            assert elapsed < 3_000_000_000u64
+            std.sync.Sink.release<PullCommand>(move commands_sink)
+            std.sync.Channel.release<PullCommand>(move commands_ch)
+            std.sync.Sink.release<PullEvent>(move events_sink)
+            std.sync.Channel.release<PullEvent>(move events_ch)
+        }
+    }
+}
+
+test "pull worker maps nonzero exit stderr to failed message" {
+    provide { TraySys, std.sys.Host } {
+        provide { std.sys.SystemProcess, std.tasks.PoolTasks } {
+            let td = std.r#test.TempDir.with_prefix("bloodpod-pull-fail")?
+            let shim = std.path.join(td.path(), "podman.sh")
+            defer std.r#test.TempDir.close_quiet(move td)
+            let script = "#!/bin/sh\nif [ \"$$1\" = \"pull\" ]; then\n  echo 'Error: short-name resolution failed' >&2\n  exit 125\nfi\nexit 1\n"
+            std.sys.write_text(shim, script)?
+            let commands_ch = std.sync.Channel.new<PullCommand>(16u64)
+            let commands_sink = commands_ch.sink()
+            let events_ch = std.sync.Channel.new<PullEvent>(16u64)
+            let events_sink = events_ch.sink()
+            let cancel = std.tasks.CancelSource.new()
+            let failed_message: str = ""
+            scope {
+                let worker: std.tasks.Task<(), std.tasks.NoError> = fork {
+                    pull_worker_with(cancel, commands_ch, events_sink, ["/bin/sh", shim.clone()])
+                }
+                let _ = commands_sink.try_send(PullCommand.Start { reference: "alpine" })
+                let attempts: u64 = 0u64
+                while failed_message.is_empty() && attempts < 300u64 {
+                    let recv_res = events_ch.try_recv()
+                    match move recv_res {
+                        .Ok(ev) => match ev {
+                            PullEvent.Failed { message } => { failed_message = message.clone() }
+                            PullEvent.Cancelled => { failed_message = "cancelled" }
+                            PullEvent.Finished => { failed_message = "unexpected finished" }
+                            _ => {}
+                        }
+                        .Err(.Empty) => std.sys.Clock.sleep(std.time.millis(5i64)),
+                        .Err(.Closed) => break,
+                    }
+                    attempts += 1u64
+                }
+                cancel.cancel()
+                std.tasks.Task.join_ok<()>(move worker)
+            }
+            std.tasks.CancelSource.close(move cancel)
+            assert failed_message == "Error: short-name resolution failed"
+            std.sync.Sink.release<PullCommand>(move commands_sink)
+            std.sync.Channel.release<PullCommand>(move commands_ch)
+            std.sync.Sink.release<PullEvent>(move events_sink)
+            std.sync.Channel.release<PullEvent>(move events_ch)
+        }
+    }
+}
+
+
+test "refresh reconciliation drops resource confirm and row menu when target disappears" {
+    let resources = vt_image_resources()
+    let empty_containers: Vec<Container> = Vec.new()
+    let kept_menu = overlay_after_refresh(Overlay.RowMenu { key: vt_key(ResourceKind.Image, "img-1") }, empty_containers, resources)
+    assert kept_menu is Overlay.RowMenu { .. }
+    let dropped_menu = overlay_after_refresh(Overlay.RowMenu { key: vt_key(ResourceKind.Image, "gone") }, empty_containers, resources)
+    assert dropped_menu is Overlay.None
+    let kept_confirm = mode_after_refresh(
+        Mode.ConfirmAction { key: vt_key(ResourceKind.Image, "img-1"), verb: ActionVerb.Remove, name: "alpine" },
+        empty_containers,
+        resources,
+    )
+    assert kept_confirm is Mode.ConfirmAction { .. }
+    let dropped_confirm = mode_after_refresh(
+        Mode.ConfirmAction { key: vt_key(ResourceKind.Image, "gone"), verb: ActionVerb.Remove, name: "x" },
+        empty_containers,
+        resources,
+    )
+    assert dropped_confirm is Mode.Browse
+    let kept_pull = mode_after_refresh(Mode.PullImage { field: ui.TextField {} }, empty_containers, resources)
+    assert kept_pull is Mode.PullImage { .. }
 }

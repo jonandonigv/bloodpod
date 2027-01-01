@@ -2,6 +2,7 @@ namespace app
 
 const MACHINE_POLL_NS: i64 = 150_000_000i64
 const SAMPLE_POLL_NS: i64 = 150_000_000i64
+const PULL_POLL_NS: i64 = 50_000_000i64
 
 fn exec_input_key() -> ui.Id {
     ui.key("root").child("frame").child("main").child("terminal_panel").child("terminal_input")
@@ -11,47 +12,214 @@ fn palette_query_key() -> ui.Id {
     ui.key("root").child("palette").child("frame").child("middle").child("panel").child("palette_query")
 }
 
-fn perform_action(id: str, verb: ActionVerb) -> bool needs { std.sys.Host, std.sys.Process } {
-    match verb {
-        ActionVerb.Start => podman_start(id)
-        ActionVerb.Stop => podman_stop(id)
-        ActionVerb.Restart => podman_restart(id)
-        ActionVerb.Remove => podman_rm(id)
+fn pull_reference_key() -> ui.Id {
+    ui.key("root").child("pull_image_dialog").child("center").child("middle").child("panel").child("pull_reference")
+}
+
+fn perform_action_with(prefix: [str], key: ResourceKey, verb: ActionVerb) -> ActionOutcome needs { std.sys.Process } {
+    match action_spec(key.kind, verb) {
+        .Some(spec) => {
+            let args: Vec<str> = action_args(key, verb, spec)
+            action_outcome_from_result(run_status_capture(prefix, args))
+        }
+        .None => ActionOutcome.Failed { message: "Unsupported action ${event_verb_label(verb)} for ${key.id}" }
     }
 }
 
-fn finish_pending_action(mut s: AppState, id: str, verb: ActionVerb) needs { std.sys.Host, std.sys.Process, TraySys } {
-    let ok: bool = perform_action(id, verb)
-    refresh(mut s)
+fn perform_action(key: ResourceKey, verb: ActionVerb) -> ActionOutcome needs { std.sys.Process } {
+    perform_action_with(["podman"], key, verb)
+}
+
+fn apply_action_outcome(mut s: AppState, key: ResourceKey, verb: ActionVerb, name: str, move outcome: ActionOutcome) {
     s.pending = Option.None
-    if !ok {
-        s.action_error = "${event_verb_label(verb)} failed"
-    } else {
-        s.last_action = action_done_label(verb)
+    match move outcome {
+        ActionOutcome.Completed => {
+            let running: bool = s.state is UiState.Running { .. }
+            let observed: bool = running && (key.kind is ResourceKind.Container || section_kind(s.section) == key.kind)
+            let drift: Option<str> = if observed {
+                let after_state: Option<str> = resource_state_by_key(s, key)
+                action_drift_message(key.kind, verb, name, after_state)
+            } else {
+                Option.None
+            }
+            match drift {
+                .Some(msg) => {
+                    s.action_error = msg
+                    s.last_action = ""
+                }
+                .None => {
+                    s.action_error = ""
+                    s.last_action = action_done_label(verb)
+                }
+            }
+        }
+        ActionOutcome.Failed { message } => {
+            s.action_error = message
+            s.last_action = ""
+        }
+        ActionOutcome.Cancelled => {}
     }
 }
 
-fn begin_pending_action(mut s: AppState, id: str, verb: ActionVerb, mut cmds: ui.Cmds<Msg>) {
+fn finish_pending_action(mut s: AppState, key: ResourceKey, verb: ActionVerb) needs { std.sys.Host, std.sys.Process, TraySys } {
+    let name: str = resource_name_by_key(s, key)
+    let outcome: ActionOutcome = perform_action(key, verb)
+    s.pending = Option.None
+    refresh(mut s)
+    apply_action_outcome(mut s, key, verb, name, move outcome)
+}
+
+fn begin_pending_action(mut s: AppState, key: ResourceKey, verb: ActionVerb, mut cmds: ui.Cmds<Msg>) {
     if s.pending is .Some(_) {
         return
     }
-    match s.state {
-        UiState.Running { containers } => {
-            let .Some(c) = find_container(containers, id) else {
-                return
-            }
-            if !action_valid_for_state(verb, c.State) {
+    match action_spec(key.kind, verb) {
+        .Some(spec) => {
+            if spec.execution is Execution.LongRunning {
                 return
             }
         }
-        _ => {
-            return
-        }
+        .None => { return }
+    }
+    let state: str = match resource_state_by_key(s, key) {
+        .Some(v) => v,
+        .None => return,
+    }
+    if !action_allowed(key.kind, verb, state) {
+        return
     }
     s.action_error = ""
     s.last_action = ""
-    s.pending = Option.Some(PendingAction { id: id.clone(), verb })
-    cmds.after(std.time.Duration { ns: ACTION_DELAY_NS }, Msg.ActionFinish { id: id.clone(), verb })
+    s.pending = Option.Some(PendingAction { key: key.clone(), verb })
+    cmds.after(std.time.Duration { ns: ACTION_DELAY_NS }, Msg.ActionFinish { key: key.clone(), verb })
+}
+
+fn pull_pending_for(reference: str) -> PendingAction {
+    PendingAction {
+        key: ResourceKey { kind: ResourceKind.Image, id: reference.clone() }
+        verb: ActionVerb.Pull
+        progress: "Pulling ${reference}…"
+        cancellable: true
+    }
+}
+
+fn begin_pull(mut s: AppState, reference: str, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.pending is .Some(_) {
+        return false
+    }
+    let trimmed: str = reference.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    if action_spec(ResourceKind.Image, ActionVerb.Pull) is .None {
+        return false
+    }
+    let sent: bool = false
+    if s.pull_commands is .Some(sink) {
+        match sink.try_send(PullCommand.Start { reference: trimmed.clone() }) {
+            .Ok(_) => { sent = true }
+            .Err(_) => {}
+        }
+    }
+    if !sent {
+        s.action_error = "Image pull is unavailable. Restart bloodpod and try again."
+        return false
+    }
+    s.action_error = ""
+    s.last_action = ""
+    s.pending = Option.Some(pull_pending_for(trimmed))
+    cmds.after(std.time.Duration { ns: PULL_POLL_NS }, Msg.PullPoll)
+    true
+}
+
+fn pending_is_pull(s: AppState) -> bool {
+    match s.pending {
+        .Some(p) => p.verb is ActionVerb.Pull
+        .None => false
+    }
+}
+
+fn apply_pull_progress(mut s: AppState, message: str) {
+    if !pending_is_pull(s) {
+        return
+    }
+    let placeholder: Option<PendingAction> = Option.None
+    let prev: Option<PendingAction> = std.mem.replace(mut s.pending, move placeholder)
+    match move prev {
+        .Some(p) => {
+            if p.cancellable && !message.is_empty() {
+                p.progress = message.clone()
+            }
+            s.pending = Option.Some(move p)
+        }
+        .None => {}
+    }
+}
+
+fn pull_try_recv(s: AppState) -> std.Result<PullEvent, std.sync.TryRecvError> {
+    match s.pull_events {
+        .Some(ch) => ch.try_recv()
+        .None => .Err(.Closed)
+    }
+}
+
+fn pull_poll(
+    mut s: AppState,
+    mut cmds: ui.Cmds<Msg>,
+) needs { std.sys.Host, std.sys.Process, std.sys.Clock, TraySys } {
+    if !pending_is_pull(s) {
+        return
+    }
+    let closed: bool = false
+    let terminal: bool = false
+    let drained: u64 = 0u64
+    let keep_going: bool = true
+    while keep_going && drained < 64u64 {
+        let recv_res: std.Result<PullEvent, std.sync.TryRecvError> = pull_try_recv(s)
+        match move recv_res {
+            .Ok(ev) => {
+                drained += 1u64
+                match ev {
+                    PullEvent.Progress { message } => {
+                        apply_pull_progress(mut s, message)
+                    }
+                    PullEvent.Finished => {
+                        s.pending = Option.None
+                        refresh(mut s)
+                        s.last_action = action_done_label(ActionVerb.Pull)
+                        s.action_error = ""
+                        terminal = true
+                        keep_going = false
+                    }
+                    PullEvent.Failed { message } => {
+                        s.pending = Option.None
+                        refresh(mut s)
+                        s.action_error = message.clone()
+                        s.last_action = ""
+                        terminal = true
+                        keep_going = false
+                    }
+                    PullEvent.Cancelled => {
+                        s.pending = Option.None
+                        terminal = true
+                        keep_going = false
+                    }
+                }
+            }
+            .Err(.Empty) => { keep_going = false }
+            .Err(.Closed) => {
+                closed = true
+                keep_going = false
+            }
+        }
+    }
+    if closed && !terminal && pending_is_pull(s) {
+        s.pending = Option.None
+        s.action_error = "Image pull worker stopped unexpectedly. Restart bloodpod and try again."
+    }
+    if pending_is_pull(s) {
+        cmds.after(std.time.Duration { ns: PULL_POLL_NS }, Msg.PullPoll)
+    }
 }
 
 fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
@@ -66,20 +234,23 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
     if !podman_available() {
         s.refreshing = false
         s.state = UiState.Error { msg: "Podman isn't running" }
+        s.resources = Vec.new()
         s.tray = TrayStatus.Offline
         sync_tray(s.tray)
         s.last_updated = "refreshed"
         return
     }
     let containers = podman_containers()
+    let resources = load_section_resources(s.section)
     s.tray = tray_status_of(containers)
     let placeholder_mode: Mode = Mode.Browse
     let old_mode: Mode = std.mem.replace(mut s.mode, move placeholder_mode)
-    s.mode = mode_after_refresh(move old_mode, containers)
+    s.mode = mode_after_refresh(move old_mode, containers, resources)
     let placeholder_overlay: Overlay = Overlay.None
     let old_overlay: Overlay = std.mem.replace(mut s.overlay, move placeholder_overlay)
-    s.overlay = overlay_after_refresh(move old_overlay, containers)
+    s.overlay = overlay_after_refresh(move old_overlay, containers, resources)
     s.state = UiState.Running { containers }
+    s.resources = move resources
     s.machine = MachinePhase.Idle
     if !(s.sample is SamplePhase.Starting) {
         s.sample = SamplePhase.Idle
@@ -91,11 +262,6 @@ fn refresh(mut s: AppState) needs { std.sys.Host, std.sys.Process, TraySys } {
             None => {}
         }
         s.config_loaded = true
-    }
-    if s.section == Section.Containers {
-        s.section_text = ""
-    } else {
-        s.section_text = load_section_text(s.section)
     }
     s.section_loaded = true
     s.refreshing = false
@@ -483,9 +649,9 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             s.section = section
             replace_mode(mut s, Mode.Browse)
             if section == Section.Containers {
-                s.section_text = ""
+                s.resources = Vec.new()
             } else {
-                s.section_text = load_section_text(section)
+                s.resources = load_section_resources(section)
             }
             s.section_loaded = true
         }
@@ -501,14 +667,13 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
             s.overlay = Overlay.None
             s.reduced_motion = !s.reduced_motion
         }
-        Msg.OpenRowMenu { id } => {
-            match s.state {
-                UiState.Running { containers } => {
-                    if container_exists(containers, id) {
-                        s.overlay = Overlay.RowMenu { id }
-                    }
-                }
-                _ => {}
+        Msg.OpenRowMenu { key } => {
+            let exists: bool = match s.state {
+                UiState.Running { containers } => resource_exists_in(containers, s.resources, key)
+                _ => false
+            }
+            if exists {
+                s.overlay = Overlay.RowMenu { key }
             }
         }
         Msg.OverlayClose => {
@@ -617,45 +782,125 @@ fn on(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Ho
                 _ => {}
             }
         }
-        Msg.Start { id } => {
+        Msg.Action { key, verb } => {
             s.overlay = Overlay.None
-            begin_pending_action(mut s, id, ActionVerb.Start, mut cmds)
-        }
-        Msg.Stop { id } => {
-            s.overlay = Overlay.None
-            begin_pending_action(mut s, id, ActionVerb.Stop, mut cmds)
-        }
-        Msg.Restart { id } => {
-            s.overlay = Overlay.None
-            begin_pending_action(mut s, id, ActionVerb.Restart, mut cmds)
-        }
-        Msg.Remove { id } => {
-            s.overlay = Overlay.None
-            match s.state {
-                UiState.Running { containers } => {
-                    if container_exists(containers, id) {
-                        let name: str = container_name(containers, id)
-                        replace_mode(mut s, Mode.ConfirmRemove { id: id.clone(), name })
+            if s.pending is .Some(_) {
+                return
+            }
+            match action_spec(key.kind, verb) {
+                .Some(spec) => {
+                    if spec.destructive {
+                        match resource_state_by_key(s, key) {
+                            .Some(state) => {
+                                if action_allowed(key.kind, verb, state) {
+                                    let name: str = resource_name_by_key(s, key)
+                                    replace_mode(mut s, Mode.ConfirmAction { key: key.clone(), verb, name })
+                                }
+                            }
+                            .None => {}
+                        }
+                    } else {
+                        begin_pending_action(mut s, key, verb, mut cmds)
                     }
+                }
+                .None => {}
+            }
+        }
+        Msg.ConfirmAction { key, verb } => {
+            s.overlay = Overlay.None
+            replace_mode(mut s, Mode.Browse)
+            begin_pending_action(mut s, key, verb, mut cmds)
+        }
+        Msg.CancelAction => {
+            s.overlay = Overlay.None
+            replace_mode(mut s, Mode.Browse)
+        }
+        Msg.ActionFinish { key, verb } => {
+            if active_pending_verb(s.pending, key) is .Some(pending_verb) {
+                if pending_verb == verb && verb != ActionVerb.Pull {
+                    finish_pending_action(mut s, key, verb)
+                }
+            }
+        }
+        Msg.PullOpen => {
+            if s.pending is .Some(_) {
+                return
+            }
+            s.overlay = Overlay.None
+            replace_mode(mut s, Mode.PullImage { field: ui.TextField {} })
+            cmds.focus(pull_reference_key())
+        }
+        Msg.PullChange { change } => {
+            let placeholder: Mode = Mode.Browse
+            let old: Mode = std.mem.replace(mut s.mode, move placeholder)
+            let next: Mode = match move old {
+                Mode.PullImage { field } => {
+                    let _ = field.apply_change(change)
+                    Mode.PullImage { field: move field }
+                }
+                other => other
+            }
+            s.mode = move next
+        }
+        Msg.PullSubmit => {
+            let reference_opt: Option<str> = match s.mode {
+                Mode.PullImage { field } => {
+                    let trimmed: str = field.value.trim()
+                    if trimmed.is_empty() { Option.None } else { Option.Some(trimmed.clone()) }
+                }
+                _ => Option.None
+            }
+            match reference_opt {
+                .Some(reference) => {
+                    replace_mode(mut s, Mode.Browse)
+                    let started: bool = begin_pull(mut s, reference, mut cmds)
+                    if started && !(s.section is Section.Images) {
+                        s.section = Section.Images
+                        s.resources = load_section_resources(Section.Images)
+                        s.section_loaded = true
+                    }
+                }
+                .None => {}
+            }
+        }
+        Msg.PullCancel => {
+            match s.mode {
+                Mode.PullImage { .. } => {
+                    s.overlay = Overlay.None
+                    replace_mode(mut s, Mode.Browse)
                 }
                 _ => {}
             }
         }
-        Msg.ConfirmRemove { id } => {
-            s.overlay = Overlay.None
-            replace_mode(mut s, Mode.Browse)
-            begin_pending_action(mut s, id, ActionVerb.Remove, mut cmds)
-        }
-        Msg.CancelRemove => {
-            s.overlay = Overlay.None
-            replace_mode(mut s, Mode.Browse)
-        }
-        Msg.ActionFinish { id, verb } => {
-            if active_pending_verb(s.pending, id) is .Some(pending_verb) {
-                if pending_verb == verb {
-                    finish_pending_action(mut s, id, verb)
+        Msg.PullAbort => {
+            let placeholder: Option<PendingAction> = Option.None
+            let prev: Option<PendingAction> = std.mem.replace(mut s.pending, move placeholder)
+            match move prev {
+                .Some(p) => {
+                    if p.verb is ActionVerb.Pull {
+                        let sent: bool = false
+                        if s.pull_commands is .Some(sink) {
+                            match sink.try_send(PullCommand.Cancel) {
+                                .Ok(_) => { sent = true }
+                                .Err(_) => {}
+                            }
+                        }
+                        if sent {
+                            p.progress = "Cancelling…"
+                            p.cancellable = false
+                            s.pending = Option.Some(move p)
+                        } else {
+                            s.action_error = "Image pull could not be cancelled. Restart bloodpod and try again."
+                        }
+                    } else {
+                        s.pending = Option.Some(move p)
+                    }
                 }
+                .None => {}
             }
+        }
+        Msg.PullPoll => {
+            pull_poll(mut s, mut cmds)
         }
         Msg.FilterChange { change } => {
             let _ = s.filter.filter_field.apply_change(change)

@@ -1,0 +1,300 @@
+namespace app
+
+@derive(Copy, Eq, Show) pub enum ActionVerb { Start, Stop, Restart, Pull, Remove }
+
+@derive(Copy, Eq, Show) pub enum InUsePolicy { Block, Cascade, Force }
+
+@derive(Copy, Eq, Show) pub enum Precondition { None, InUse { policy: InUsePolicy } }
+
+@derive(Copy, Eq, Show) pub enum Execution { Instant, LongRunning }
+
+@derive(Copy, Eq, Show) pub enum FailureSurface { ActionBadge, OperationPanel }
+
+@derive(Copy, Eq) pub struct ActionSpec {
+    pub precondition: Precondition
+    pub execution: Execution
+    pub failure: FailureSurface
+    pub destructive: bool
+}
+
+@derive(Eq) pub enum ActionOutcome {
+    Completed
+    Failed { message: str }
+    Cancelled
+}
+
+pub fn action_spec(kind: ResourceKind, verb: ActionVerb) -> Option<ActionSpec> {
+    match kind {
+        ResourceKind.Container => match verb {
+            ActionVerb.Start => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: false })
+            ActionVerb.Stop => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: false })
+            ActionVerb.Restart => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: false })
+            ActionVerb.Remove => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: true })
+            ActionVerb.Pull => .None
+        }
+        ResourceKind.Image => match verb {
+            ActionVerb.Pull => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.LongRunning, failure: FailureSurface.OperationPanel, destructive: false })
+            ActionVerb.Remove => .Some(ActionSpec { precondition: Precondition.InUse { policy: InUsePolicy.Cascade }, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: true })
+            ActionVerb.Start => .None
+            ActionVerb.Stop => .None
+            ActionVerb.Restart => .None
+        }
+        ResourceKind.Pod => match verb {
+            ActionVerb.Start => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: false })
+            ActionVerb.Stop => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: false })
+            ActionVerb.Restart => .Some(ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: false })
+            ActionVerb.Remove => .Some(ActionSpec { precondition: Precondition.InUse { policy: InUsePolicy.Cascade }, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: true })
+            ActionVerb.Pull => .None
+        }
+        ResourceKind.Volume => match verb {
+            ActionVerb.Remove => .Some(ActionSpec { precondition: Precondition.InUse { policy: InUsePolicy.Block }, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: true })
+            ActionVerb.Start => .None
+            ActionVerb.Stop => .None
+            ActionVerb.Restart => .None
+            ActionVerb.Pull => .None
+        }
+        ResourceKind.Network => match verb {
+            ActionVerb.Remove => .Some(ActionSpec { precondition: Precondition.InUse { policy: InUsePolicy.Force }, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: true })
+            ActionVerb.Start => .None
+            ActionVerb.Stop => .None
+            ActionVerb.Restart => .None
+            ActionVerb.Pull => .None
+        }
+    }
+}
+
+pub fn kind_verbs(kind: ResourceKind) -> Vec<ActionVerb> {
+    let out: Vec<ActionVerb> = Vec.new()
+    let all = [ActionVerb.Start, ActionVerb.Stop, ActionVerb.Restart, ActionVerb.Pull, ActionVerb.Remove]
+    for verb in all {
+        if action_spec(kind, verb) is .Some(_) {
+            out.push(verb)
+        }
+    }
+    out
+}
+
+pub fn resource_kind_label(kind: ResourceKind) -> str {
+    match kind {
+        ResourceKind.Container => "container"
+        ResourceKind.Image => "image"
+        ResourceKind.Pod => "pod"
+        ResourceKind.Volume => "volume"
+        ResourceKind.Network => "network"
+    }
+}
+
+pub fn toolbar_verbs(kind: ResourceKind) -> Vec<ActionVerb> {
+    let out: Vec<ActionVerb> = Vec.new()
+    for verb in kind_verbs(kind) {
+        match action_spec(kind, verb) {
+            .Some(spec) => if spec.execution is Execution.LongRunning { out.push(verb) }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn normalize_state(state: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..state.len() {
+        out.push_byte(std.text.ascii_lower(state.byte(i)))
+    }
+    out.to_str() ?? ""
+}
+
+pub fn state_guard(kind: ResourceKind, verb: ActionVerb, state: str) -> bool {
+    match kind {
+        ResourceKind.Container => match verb {
+            ActionVerb.Start => state != "running"
+            ActionVerb.Stop => state == "running"
+            ActionVerb.Restart => state == "running" || state == "exited" || state == "paused"
+            ActionVerb.Remove => true
+            ActionVerb.Pull => false
+        }
+        ResourceKind.Image => match verb {
+            ActionVerb.Pull => true
+            ActionVerb.Remove => true
+            _ => false
+        }
+        ResourceKind.Pod => {
+            let s: str = normalize_state(state)
+            match verb {
+                ActionVerb.Start => s != "running"
+                ActionVerb.Stop => s == "running"
+                ActionVerb.Restart => s == "running" || s == "stopped" || s == "exited" || s == "degraded"
+                ActionVerb.Remove => true
+                ActionVerb.Pull => false
+            }
+        }
+        ResourceKind.Volume => match verb {
+            ActionVerb.Remove => true
+            _ => false
+        }
+        ResourceKind.Network => match verb {
+            ActionVerb.Remove => true
+            _ => false
+        }
+    }
+}
+
+pub fn action_allowed(kind: ResourceKind, verb: ActionVerb, state: str) -> bool {
+    action_spec(kind, verb) is .Some(_) && state_guard(kind, verb, state)
+}
+
+pub fn action_verb_key(verb: ActionVerb) -> str {
+    match verb {
+        ActionVerb.Start => "start"
+        ActionVerb.Stop => "stop"
+        ActionVerb.Restart => "restart"
+        ActionVerb.Pull => "pull"
+        ActionVerb.Remove => "remove"
+    }
+}
+
+pub fn confirm_title(kind: ResourceKind, verb: ActionVerb) -> str {
+    let noun: str = match kind {
+        ResourceKind.Container => "container"
+        ResourceKind.Image => "image"
+        ResourceKind.Pod => "pod"
+        ResourceKind.Volume => "volume"
+        ResourceKind.Network => "network"
+    }
+    if verb is ActionVerb.Remove {
+        "Remove ${noun}"
+    } else {
+        "${action_verb_label(verb)} ${noun}"
+    }
+}
+
+pub fn confirm_detail(kind: ResourceKind, verb: ActionVerb, precondition: Precondition, name: str) -> str {
+    if verb is ActionVerb.Remove {
+        match kind {
+            ResourceKind.Container => "Remove ${name}? This permanently deletes the container and cannot be undone."
+            ResourceKind.Image => match precondition {
+                Precondition.InUse { policy: InUsePolicy.Cascade } => "Remove image ${name}? This permanently deletes the image and cascades: containers using it are removed too. This cannot be undone."
+                _ => "Remove image ${name}? This permanently deletes the image and cannot be undone."
+            }
+            ResourceKind.Pod => match precondition {
+                Precondition.InUse { policy: InUsePolicy.Cascade } => "Remove pod ${name}? This permanently deletes the pod and cascades: its containers are removed too. This cannot be undone."
+                _ => "Remove pod ${name}? This permanently deletes the pod and cannot be undone."
+            }
+            ResourceKind.Volume => match precondition {
+                Precondition.InUse { policy: InUsePolicy.Block } => "Remove volume ${name}? Removal is refused while the volume is in use by a container; otherwise it is permanently deleted and cannot be undone."
+                _ => "Remove volume ${name}? This permanently deletes the volume and cannot be undone."
+            }
+            ResourceKind.Network => match precondition {
+                Precondition.InUse { policy: InUsePolicy.Force } => "Remove network ${name}? Force removal deletes the network and removes attached containers. This cannot be undone."
+                _ => "Remove network ${name}? This permanently deletes the network and cannot be undone."
+            }
+        }
+    } else {
+        "${action_verb_label(verb)} ${name}?"
+    }
+}
+
+fn policy_adds_force(precondition: Precondition) -> bool {
+    match precondition {
+        Precondition.InUse { policy: InUsePolicy.Force } => true
+        Precondition.InUse { policy: InUsePolicy.Cascade } => true
+        _ => false
+    }
+}
+
+pub fn action_args(key: ResourceKey, verb: ActionVerb, spec: ActionSpec) -> Vec<str> {
+    let args: Vec<str> = Vec.new()
+    let force: bool = policy_adds_force(spec.precondition)
+    match key.kind {
+        ResourceKind.Container => match verb {
+            ActionVerb.Start => { args.push("start"); args.push(key.id.clone()) }
+            ActionVerb.Stop => { args.push("stop"); args.push(key.id.clone()) }
+            ActionVerb.Restart => { args.push("restart"); args.push(key.id.clone()) }
+            ActionVerb.Remove => { args.push("rm"); args.push(key.id.clone()) }
+            ActionVerb.Pull => {}
+        }
+        ResourceKind.Image => match verb {
+            ActionVerb.Pull => { args.push("pull"); args.push(key.id.clone()) }
+            ActionVerb.Remove => {
+                args.push("rmi")
+                if force { args.push("--force") }
+                args.push(key.id.clone())
+            }
+            _ => {}
+        }
+        ResourceKind.Pod => match verb {
+            ActionVerb.Start => { args.push("pod"); args.push("start"); args.push(key.id.clone()) }
+            ActionVerb.Stop => { args.push("pod"); args.push("stop"); args.push(key.id.clone()) }
+            ActionVerb.Restart => { args.push("pod"); args.push("restart"); args.push(key.id.clone()) }
+            ActionVerb.Remove => {
+                args.push("pod")
+                args.push("rm")
+                if force { args.push("--force") }
+                args.push(key.id.clone())
+            }
+            ActionVerb.Pull => {}
+        }
+        ResourceKind.Volume => {
+            if verb is ActionVerb.Remove {
+                args.push("volume")
+                args.push("rm")
+                if force { args.push("--force") }
+                args.push(key.id.clone())
+            }
+        }
+        ResourceKind.Network => {
+            if verb is ActionVerb.Remove {
+                args.push("network")
+                args.push("rm")
+                if force { args.push("--force") }
+                args.push(key.id.clone())
+            }
+        }
+    }
+    args
+}
+
+pub fn action_drift_message(kind: ResourceKind, verb: ActionVerb, name: str, after_state: Option<str>) -> Option<str> {
+    match verb {
+        ActionVerb.Pull => .None
+        ActionVerb.Remove => match after_state {
+            .Some(_) => .Some("Remove did not take effect: ${name} is still listed.")
+            .None => .None
+        }
+        ActionVerb.Start => match after_state {
+            .None => .Some("Start did not take effect: ${name} is no longer listed.")
+            .Some(state) => {
+                let s: str = if kind is ResourceKind.Pod { normalize_state(state) } else { state }
+                if s == "running" { .None } else { .Some("Start did not take effect: ${name} is ${s}.") }
+            }
+        }
+        ActionVerb.Restart => match after_state {
+            .None => .Some("Restart did not take effect: ${name} is no longer listed.")
+            .Some(state) => {
+                let s: str = if kind is ResourceKind.Pod { normalize_state(state) } else { state }
+                if s == "running" { .None } else { .Some("Restart did not take effect: ${name} is ${s}.") }
+            }
+        }
+        ActionVerb.Stop => match after_state {
+            .None => .Some("Stop did not take effect: ${name} is no longer listed.")
+            .Some(state) => {
+                let s: str = if kind is ResourceKind.Pod { normalize_state(state) } else { state }
+                if s == "running" { .Some("Stop did not take effect: ${name} is still running.") } else { .None }
+            }
+        }
+    }
+}
+
+pub fn action_outcome_from_output(out: std.sys.Output) -> ActionOutcome {
+    if exit_ok(out.status) {
+        ActionOutcome.Completed
+    } else {
+        ActionOutcome.Failed { message: podman_failure_detail(out) }
+    }
+}
+
+pub fn action_outcome_from_result(res: std.Result<std.sys.Output, std.sys.IoError>) -> ActionOutcome {
+    match res {
+        .Ok(out) => action_outcome_from_output(out)
+        .Err(err) => ActionOutcome.Failed { message: podman_process_error_message(err) }
+    }
+}
