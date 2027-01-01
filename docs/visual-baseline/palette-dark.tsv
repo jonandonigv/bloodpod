@@ -79,35 +79,36 @@ Spacer	800,800,16200,0	bg=-	fg=-	border=-
 Col	17000,800,42000,27200	bg=#18181bff	fg=-	border=#71717a59	
 Button	17800,1600,40400,2800	bg=#111113ff	fg=#f4f4f5ff	border=#34343cff	Search commands
 Col	17800,5200,40400,22000	bg=-	fg=-	border=-	
-Scroll	17800,5200,40400,80800	bg=-	fg=-	border=-	
+Scroll	17800,5200,40400,83600	bg=-	fg=-	border=-	
 Button	17800,5200,40400,2400	bg=#1e2a44ff	fg=#f4f4f5ff	border=-	Refresh
-Button	17800,8000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Containers
-Button	17800,10800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Images
-Button	17800,13600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Pods
-Button	17800,16400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Volumes
-Button	17800,19200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Networks
-Button	17800,22000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Toggle theme
-Button	17800,24800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Toggle reduced motion
-Button	17800,27600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Details ctr-0
-Button	17800,30400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Logs ctr-0
-Button	17800,33200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Inspect ctr-0
-Button	17800,36000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Metrics ctr-0
-Button	17800,38800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Exec ctr-0
-Button	17800,41600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Stop ctr-0
-Button	17800,44400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Restart ctr-0
-Button	17800,47200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Remove ctr-0
-Button	17800,50000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Details ctr-1
-Button	17800,52800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Logs ctr-1
-Button	17800,55600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Inspect ctr-1
-Button	17800,58400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Metrics ctr-1
-Button	17800,61200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Start ctr-1
-Button	17800,64000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Restart ctr-1
-Button	17800,66800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Remove ctr-1
-Button	17800,69600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Details ctr-2
-Button	17800,72400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Logs ctr-2
-Button	17800,75200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Inspect ctr-2
-Button	17800,78000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Metrics ctr-2
-Button	17800,80800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Start ctr-2
-Button	17800,83600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Remove ctr-2
+Button	17800,8000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Pull image
+Button	17800,10800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Containers
+Button	17800,13600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Images
+Button	17800,16400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Pods
+Button	17800,19200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Volumes
+Button	17800,22000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Go to Networks
+Button	17800,24800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Toggle theme
+Button	17800,27600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Toggle reduced motion
+Button	17800,30400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Details ctr-0
+Button	17800,33200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Logs ctr-0
+Button	17800,36000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Inspect ctr-0
+Button	17800,38800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Metrics ctr-0
+Button	17800,41600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Exec ctr-0
+Button	17800,44400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Stop ctr-0
+Button	17800,47200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Restart ctr-0
+Button	17800,50000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Remove ctr-0
+Button	17800,52800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Details ctr-1
+Button	17800,55600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Logs ctr-1
+Button	17800,58400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Inspect ctr-1
+Button	17800,61200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Metrics ctr-1
+Button	17800,64000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Start ctr-1
+Button	17800,66800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Restart ctr-1
+Button	17800,69600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Remove ctr-1
+Button	17800,72400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Details ctr-2
+Button	17800,75200,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Logs ctr-2
+Button	17800,78000,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Inspect ctr-2
+Button	17800,80800,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Metrics ctr-2
+Button	17800,83600,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Start ctr-2
+Button	17800,86400,40400,2400	bg=#00000000	fg=#f4f4f5ff	border=-	Remove ctr-2
 Spacer	59000,800,16200,0	bg=-	fg=-	border=-	
 Spacer	800,28000,0,23200	bg=-	fg=-	border=-	

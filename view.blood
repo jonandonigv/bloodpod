@@ -339,9 +339,10 @@ fn draw_container_row(
     mut v: ui.View<Msg>,
 ) {
     let id: str = c.Id.clone()
+    let key: ResourceKey = ResourceKey { kind: ResourceKind.Container, id: id.clone() }
     let row_key: str = "row_${id}"
     let row_id = v.scope_id().child(row_key)
-    let pending_verb: Option<ActionVerb> = active_pending_verb(s.pending, id)
+    let pending_verb: Option<ActionVerb> = active_pending_verb(s.pending, key)
     let any_pending: bool = s.pending is .Some(_)
     let pending_this: bool = pending_verb is .Some(_)
     let state_label: str = match pending_verb {
@@ -385,10 +386,7 @@ fn draw_container_row(
         .Some(verb) => optimistic_action_label(verb)
         .None => action_verb_label(primary_verb)
     }
-    let action_msg: Msg = match primary_verb {
-        ActionVerb.Stop => Msg.Stop { id: id.clone() }
-        _ => Msg.Start { id: id.clone() }
-    }
+    let action_msg: Msg = Msg.Action { key: key.clone(), verb: primary_verb }
     draw_button(
         mut v,
         "primary_${id}",
@@ -420,11 +418,11 @@ fn draw_container_row(
         ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, disabled: any_pending },
         t,
         anim,
-        Msg.OpenRowMenu { id: id.clone() },
+        Msg.OpenRowMenu { key: key.clone() },
     )
     if !any_pending {
         let menu_open: bool = match s.overlay {
-            Overlay.RowMenu { id: open_id } => open_id == id
+            Overlay.RowMenu { key: open_key } => open_key.kind == key.kind && open_key.id == key.id
             _ => false
         }
         v.describe(if menu_open { ui.SELECTABLE | ui.EXPANDED } else { ui.SELECTABLE }, "More actions for ${display_name}")
@@ -489,22 +487,214 @@ fn draw_containers_workspace(s: AppState, t: DesignTokens, anim: ui.Transition, 
     })
 }
 
+fn draw_section_header(s: AppState, section: Section, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    v.row("section_header", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+        let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        v.text("section_title", section_label(section), title_st)
+        let meta_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+        if s.section_loaded {
+            v.text("section_count", "${s.resources.len()} ${section_key(section)}", meta_st)
+        }
+        v.spacer("header_spacer", .Fill, .Fixed { pt: 0.0 })
+        if !s.action_error.is_empty() {
+            draw_badge(mut v, "action_error", s.action_error.clone(), ui.kit.BadgeTone.Danger, t, anim)
+        }
+        if !s.last_action.is_empty() {
+            draw_badge(mut v, "last_action", s.last_action.clone(), ui.kit.BadgeTone.Ok, t, anim)
+        }
+    })
+}
+
+fn draw_section_toolbar(s: AppState, section: Section, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let pull_active: bool = match s.pending {
+        .Some(p) => p.verb is ActionVerb.Pull
+        .None => false
+    }
+    let pull_progress: str = match s.pending {
+        .Some(p) => if p.verb is ActionVerb.Pull { p.progress.clone() } else { "" }
+        .None => ""
+    }
+    let pull_cancellable: bool = match s.pending {
+        .Some(p) => p.verb is ActionVerb.Pull && p.cancellable
+        .None => false
+    }
+    let any_pending: bool = s.pending is .Some(_)
+    v.col("section_toolbar", ui.Box { h: .Hug, w: .Fill, gap: SPACE_4 }, |mut v| {
+        v.row("section_toolbar_actions", ui.Box { h: .Fixed { pt: 26.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+            draw_button(mut v, "section_refresh", "Refresh", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true }, t, anim, Msg.Refresh)
+            let section_actions: Vec<ActionVerb> = toolbar_verbs(section_kind(section))
+            for verb in section_actions {
+                if verb is ActionVerb.Pull {
+                    draw_button(mut v, "pull_image", action_verb_label(verb), ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true, disabled: any_pending }, t, anim, Msg.PullOpen)
+                }
+            }
+            let meta_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+            if s.refreshing {
+                v.text("refreshing_label", "Refreshing…", meta_st)
+            }
+            v.spacer("section_toolbar_spacer", .Fill, .Fixed { pt: 0.0 })
+            if !s.last_updated.is_empty() {
+                v.text("last_updated", s.last_updated.clone(), meta_st)
+            }
+        })
+        if pull_active {
+            v.row("pull_pending", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+                let progress_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_MEDIUM), color: .Some(t.text) })
+                v.text("pull_progress", pull_progress.clone(), progress_st)
+                v.spacer("pull_pending_spacer", .Fill, .Fixed { pt: 0.0 })
+                draw_button(mut v, "pull_abort", "Cancel", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true, disabled: !pull_cancellable }, t, anim, Msg.PullAbort)
+            })
+        }
+    })
+}
+
+fn resource_badge_tone(r: Resource, state: str) -> ui.kit.BadgeTone {
+    match r {
+        Resource.Container { value: c } => state_badge_tone(c.State)
+        Resource.Image { value: img } => if img.InUse { ui.kit.BadgeTone.Warn } else { ui.kit.BadgeTone.Neutral }
+        Resource.Pod { .. } => state_badge_tone(state)
+        Resource.Volume { value: v } => if v.InUse { ui.kit.BadgeTone.Warn } else { ui.kit.BadgeTone.Neutral }
+        Resource.Network { .. } => ui.kit.BadgeTone.Neutral
+    }
+}
+
+fn draw_resource_row(r: Resource, s: AppState, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let key: ResourceKey = resource_key(r)
+    let id: str = key.id.clone()
+    let name: str = resource_name(r)
+    let state: str = resource_state(r)
+    let meta: str = resource_meta(r)
+    let row_key: str = "row_${id}"
+    let row_id = v.scope_id().child(row_key)
+    let pending_verb: Option<ActionVerb> = active_pending_verb(s.pending, key)
+    let any_pending: bool = s.pending is .Some(_)
+    let pending_this: bool = pending_verb is .Some(_)
+    let state_label: str = match pending_verb {
+        .Some(verb) => optimistic_verb_label(verb).clone()
+        .None => if state == "in-use" { "in use" } else { state.clone() }
+    }
+    let tone: ui.kit.BadgeTone = if pending_this { ui.kit.BadgeTone.Warn } else { resource_badge_tone(r, state) }
+    let row_st = v.style(ui.Style {
+        bg: .Some(t.surface)
+        hover_bg: .Some(t.surface_hover)
+        pressed_bg: .Some(t.surface_pressed)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: RADIUS_MD
+        pad: ui.Insets { left: SPACE_8, top: 0.0, right: SPACE_8, bottom: 0.0 }
+        focus_for: row_id
+        transition: anim
+    })
+    let g = v.open_row(row_key, ui.Box { style: row_st, w: .Fill, h: .Fixed { pt: ROW_H }, gap: SPACE_8, align: .Center })
+    defer v.end(move g)
+    v.describe(ui.SELECTABLE, "${name} ${state_label}")
+
+    v.col("summary_${id}", ui.Box { w: .Fill, h: .Hug, gap: 0.0, justify: .Center }, |mut v| {
+        v.row("primary_line_${id}", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
+            let name_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_MEDIUM), color: .Some(t.text) })
+            v.text("name_${id}", name.clone(), name_st)
+            draw_badge(mut v, "state_${id}", state_label.clone(), tone, t, anim)
+        })
+        let meta_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
+        v.text("meta_${id}", meta, meta_st)
+    })
+
+    if key.kind is ResourceKind.Pod {
+        let primary_verb: ActionVerb = primary_verb_for_state(state)
+        if action_allowed(key.kind, primary_verb, state) {
+            let action_label: str = match pending_verb {
+                .Some(verb) => optimistic_action_label(verb)
+                .None => action_verb_label(primary_verb)
+            }
+            draw_button(
+                mut v,
+                "primary_${id}",
+                action_label,
+                ButtonSpec {
+                    kind: if primary_verb == ActionVerb.Stop { ui.kit.ButtonKind.Secondary } else { ui.kit.ButtonKind.Primary }
+                    small: true
+                    disabled: any_pending
+                },
+                t,
+                anim,
+                Msg.Action { key: key.clone(), verb: primary_verb },
+            )
+        }
+    }
+    draw_button(
+        mut v,
+        "overflow_${id}",
+        "More",
+        ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, disabled: any_pending },
+        t,
+        anim,
+        Msg.OpenRowMenu { key: key.clone() },
+    )
+    if !any_pending {
+        let menu_open: bool = match s.overlay {
+            Overlay.RowMenu { key: open_key } => open_key.kind == key.kind && open_key.id == key.id
+            _ => false
+        }
+        v.describe(if menu_open { ui.SELECTABLE | ui.EXPANDED } else { ui.SELECTABLE }, "More actions for ${name}")
+    }
+}
+
+fn section_empty_title(section: Section) -> str {
+    match section {
+        Section.Containers => "No containers"
+        Section.Images => "No images"
+        Section.Pods => "No pods"
+        Section.Volumes => "No volumes"
+        Section.Networks => "No networks"
+    }
+}
+
+fn section_empty_detail(section: Section) -> str {
+    match section {
+        Section.Containers => "Podman is running but no containers exist."
+        Section.Images => "Podman is running but no images exist."
+        Section.Pods => "Podman is running but no pods exist."
+        Section.Volumes => "Podman is running but no volumes exist."
+        Section.Networks => "Podman is running but no networks exist."
+    }
+}
+
+fn draw_section_content(s: AppState, section: Section, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    match s.state {
+        UiState.Running { .. } => {
+            if !s.section_loaded {
+                draw_empty_state(mut v, "Loading", "Querying Podman...", "Refresh", t, anim, Msg.Refresh, false)
+            } else if s.resources.is_empty() {
+                if section is Section.Images {
+                    draw_empty_state(mut v, section_empty_title(section), section_empty_detail(section), "Pull image", t, anim, Msg.PullOpen, s.pending is .Some(_))
+                } else {
+                    draw_empty_state(mut v, section_empty_title(section), section_empty_detail(section), "Refresh", t, anim, Msg.Refresh, false)
+                }
+            } else {
+                v.scroll("section_scroll", ui.Box { w: .Fill, h: .Fill, gap: SPACE_4 }, |mut v| {
+                    for r in s.resources {
+                        draw_resource_row(r, s, t, anim, mut v)
+                    }
+                })
+            }
+        }
+        UiState.Idle => {
+            draw_empty_state(mut v, "Ready", "Podman state has not been checked yet.", "Refresh", t, anim, Msg.Refresh, false)
+        }
+        UiState.Loading => {
+            draw_empty_state(mut v, "Loading", "Querying Podman...", "Refresh", t, anim, Msg.Refresh, false)
+        }
+        UiState.Error { .. } => {
+            draw_empty_state(mut v, "Podman isn't running", "The Podman machine is stopped, so there are no ${section_key(section)} to show.", "Refresh", t, anim, Msg.Refresh, false)
+        }
+    }
+}
+
 fn draw_section_workspace(s: AppState, section: Section, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
     v.col("section_view", ui.Box { h: .Fill, w: .Fill, gap: SPACE_8 }, |mut v| {
-        v.row("section_header", ui.Box { h: .Fixed { pt: 24.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
-            let title_st = v.style(ui.Style { font: ui.Font.sized(TYPE_LG, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-            v.text("section_title", section_label(section), title_st)
-            v.spacer("section_spacer", .Fill, .Fixed { pt: 0.0 })
-            draw_button(mut v, "section_refresh", "Refresh", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true }, t, anim, Msg.Refresh)
-        })
-        let panel_st = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: RADIUS_MD, pad: ui.Insets.all(SPACE_12), transition: anim })
-        v.col("section_panel", ui.Box { style: panel_st, h: .Fill, w: .Fill, gap: SPACE_8 }, |mut v| {
-            let body: str = if !s.section_loaded { "Loading…" } else if s.section_text.is_empty() { "Nothing to show." } else { s.section_text.clone() }
-            let body_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_MONO), color: .Some(t.text) })
-            v.scroll("section_scroll", ui.Box { h: .Fill, w: .Fill, gap: SPACE_4 }, |mut v| {
-                v.text("section_text", body, body_st)
-            })
-        })
+        draw_section_header(s, section, t, anim, mut v)
+        draw_section_toolbar(s, section, t, anim, mut v)
+        draw_section_content(s, section, t, anim, mut v)
     })
 }
 
@@ -558,7 +748,8 @@ fn draw_inspector(
             v.text("inspector_name", name, name_st)
             match container_opt {
                 .Some(c) => {
-                    let pending_verb: Option<ActionVerb> = active_pending_verb(s.pending, id)
+                    let key: ResourceKey = ResourceKey { kind: ResourceKind.Container, id: id.clone() }
+                    let pending_verb: Option<ActionVerb> = active_pending_verb(s.pending, key)
                     let state_label: str = match pending_verb {
                         .Some(verb) => optimistic_verb_label(verb).clone()
                         .None => c.State.clone()
@@ -571,10 +762,7 @@ fn draw_inspector(
                         .Some(verb) => optimistic_action_label(verb)
                         .None => action_verb_label(primary_verb)
                     }
-                    let action_msg: Msg = match primary_verb {
-                        ActionVerb.Stop => Msg.Stop { id: id.clone() }
-                        _ => Msg.Start { id: id.clone() }
-                    }
+                    let action_msg: Msg = Msg.Action { key: key.clone(), verb: primary_verb }
                     draw_button(
                         mut v,
                         "inspector_primary",
@@ -684,23 +872,29 @@ fn draw_exec_panel(ex: ExecSession, t: DesignTokens, anim: ui.Transition, mut v:
     })
 }
 
-fn draw_confirm_actions(id: str, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+fn draw_confirm_actions(key: ResourceKey, verb: ActionVerb, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
     v.row("confirm_actions", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center, justify: .End }, |mut v| {
-        draw_button(mut v, "cancel_remove", "Cancel", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: false }, t, anim, Msg.CancelRemove)
-        draw_button(mut v, "confirm_remove", "Remove", ButtonSpec { kind: ui.kit.ButtonKind.Danger, small: false }, t, anim, Msg.ConfirmRemove { id: id.clone() })
+        draw_button(mut v, "cancel_remove", "Cancel", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: false }, t, anim, Msg.CancelAction)
+        draw_button(mut v, "confirm_remove", action_verb_label(verb), ButtonSpec { kind: ui.kit.ButtonKind.Danger, small: false }, t, anim, Msg.ConfirmAction { key: key.clone(), verb })
     })
 }
 
-fn draw_confirm_remove(id: str, name: str, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
-    let detail_text: str = "Remove ${name}? This permanently deletes the container and cannot be undone."
-    ui.kit.dialog(mut v, "confirm_remove_dialog", true, "Remove container", t.theme, Msg.CancelRemove, |mut v| {
+fn draw_confirm_action(key: ResourceKey, verb: ActionVerb, name: str, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let precondition: Precondition = match action_spec(key.kind, verb) {
+        .Some(spec) => spec.precondition
+        .None => Precondition.None
+    }
+    let title: str = confirm_title(key.kind, verb)
+    let detail_text: str = confirm_detail(key.kind, verb, precondition, name)
+    ui.kit.dialog(mut v, "confirm_remove_dialog", true, title, t.theme, Msg.CancelAction, |mut v| {
         let detail_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_REGULAR), color: .Some(t.text) })
         v.text("confirm_detail", detail_text.clone(), detail_st)
-        draw_confirm_actions(id, t, anim, mut v)
+        draw_confirm_actions(key, verb, t, anim, mut v)
     })
 }
 
-fn draw_row_menu(s: AppState, id: str, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+fn draw_container_row_menu(s: AppState, key: ResourceKey, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let id: str = key.id.clone()
     let container_opt: Option<Container> = match s.state {
         UiState.Running { containers } => find_container(containers, id)
         _ => Option.None
@@ -728,13 +922,89 @@ fn draw_row_menu(s: AppState, id: str, t: DesignTokens, anim: ui.Transition, mut
         if exec_available(c.State) {
             draw_button(mut v, "menu_exec", "Exec", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.ExecOpen { id: id.clone(), name: name.clone() })
         }
-        if action_valid_for_state(ActionVerb.Restart, c.State) {
-            draw_button(mut v, "menu_restart", "Restart", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.Restart { id: id.clone() })
+        if action_allowed(ResourceKind.Container, ActionVerb.Restart, c.State) {
+            draw_button(mut v, "menu_restart", "Restart", ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.Action { key: key.clone(), verb: ActionVerb.Restart })
         }
         let rule_st = v.style(ui.Style { bg: .Some(t.border) })
         v.rect("menu_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
         v.decorative()
-        draw_button(mut v, "menu_remove", "Remove", ButtonSpec { kind: ui.kit.ButtonKind.Danger, small: true, fill: true, align: .Left }, t, anim, Msg.Remove { id: id.clone() })
+        draw_button(mut v, "menu_remove", "Remove", ButtonSpec { kind: ui.kit.ButtonKind.Danger, small: true, fill: true, align: .Left }, t, anim, Msg.Action { key: key.clone(), verb: ActionVerb.Remove })
+    })
+}
+
+fn draw_resource_row_menu(s: AppState, key: ResourceKey, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    let resource_opt: Option<Resource> = resource_by_key(s, key)
+    let .Some(r) = resource_opt else {
+        return
+    }
+    let state: str = resource_state(r)
+    let cfg = ui.kit.PopoverConfig {
+        width: 200.0
+        max_height: 320.0
+        radius: RADIUS_MD
+        pad: SPACE_4
+        side: .Bottom
+        align: .End
+        dismiss_on_outside: true
+        dismiss_on_escape: true
+    }
+    let verbs: Vec<ActionVerb> = Vec.new()
+    for verb in kind_verbs(key.kind) {
+        if verb is ActionVerb.Pull || verb is ActionVerb.Start || verb is ActionVerb.Stop || verb is ActionVerb.Remove {
+            continue
+        }
+        if action_allowed(key.kind, verb, state) {
+            verbs.push(verb)
+        }
+    }
+    let remove_allowed: bool = action_allowed(key.kind, ActionVerb.Remove, state)
+    ui.kit.popover(mut v, "row_menu", true, t.theme, cfg, Msg.OverlayClose, |mut v| {
+        for verb in verbs {
+            draw_button(mut v, "menu_${action_verb_key(verb)}", action_verb_label(verb), ButtonSpec { kind: ui.kit.ButtonKind.Ghost, small: true, fill: true, align: .Left }, t, anim, Msg.Action { key: key.clone(), verb })
+        }
+        if remove_allowed {
+            if !verbs.is_empty() {
+                let rule_st = v.style(ui.Style { bg: .Some(t.border) })
+                v.rect("menu_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule_st })
+                v.decorative()
+            }
+            draw_button(mut v, "menu_remove", "Remove", ButtonSpec { kind: ui.kit.ButtonKind.Danger, small: true, fill: true, align: .Left }, t, anim, Msg.Action { key: key.clone(), verb: ActionVerb.Remove })
+        }
+    })
+}
+
+fn draw_row_menu(s: AppState, key: ResourceKey, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    if key.kind is ResourceKind.Container {
+        draw_container_row_menu(s, key, t, anim, mut v)
+    } else {
+        draw_resource_row_menu(s, key, t, anim, mut v)
+    }
+}
+
+fn draw_pull_actions(t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    v.row("pull_actions", ui.Box { h: .Hug, w: .Fill, gap: SPACE_8, align: .Center, justify: .End }, |mut v| {
+        draw_button(mut v, "pull_cancel", "Cancel", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: false }, t, anim, Msg.PullCancel)
+        draw_button(mut v, "pull_submit", "Pull", ButtonSpec { kind: ui.kit.ButtonKind.Primary, small: false }, t, anim, Msg.PullSubmit)
+    })
+}
+
+fn draw_pull_dialog(field: ui.TextField, t: DesignTokens, anim: ui.Transition, mut v: ui.View<Msg>) {
+    ui.kit.dialog(mut v, "pull_image_dialog", true, "Pull image", t.theme, Msg.PullCancel, |mut v| {
+        let detail_st = v.style(ui.Style { font: ui.Font.sized(TYPE_MD, ui.FACE_REGULAR), color: .Some(t.text) })
+        v.text("pull_detail", "Enter an image reference, for example docker.io/library/alpine:latest.", detail_st)
+        let field_id = v.scope_id().child("pull_reference")
+        let field_st = v.style(ui.Style {
+            pad: ui.Insets.xy(SPACE_8, SPACE_4)
+            radius: RADIUS_MD
+            focus_for: field_id
+            bg: .Some(t.bg)
+            color: .Some(t.text)
+            border_w: 1.0
+            border: .Some(t.border)
+            transition: anim
+        })
+        v.text_field("pull_reference", "Image reference", field, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: field_st }, pull_changed)
+        draw_pull_actions(t, anim, mut v)
     })
 }
 
@@ -826,11 +1096,12 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
             })
         })
         match s.mode {
-            Mode.ConfirmRemove { id, name } => draw_confirm_remove(id, name, t, anim, mut v)
+            Mode.ConfirmAction { key, verb, name } => draw_confirm_action(key, verb, name, t, anim, mut v)
+            Mode.PullImage { field } => draw_pull_dialog(field, t, anim, mut v)
             _ => {}
         }
         match s.overlay {
-            Overlay.RowMenu { id } => draw_row_menu(s, id, t, anim, mut v)
+            Overlay.RowMenu { key } => draw_row_menu(s, key, t, anim, mut v)
             Overlay.Palette { state } => draw_palette(state, s, t, anim, mut v)
             Overlay.None => {}
         }
