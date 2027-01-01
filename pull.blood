@@ -1,0 +1,270 @@
+namespace app
+
+fn pull_take_lines(buf: std.bytes.Bytes) -> (Vec<str>, std.bytes.Bytes) {
+    let lines: Vec<str> = Vec.new()
+    let view = buf.view_of()
+    let start: u64 = 0u64
+    for i in 0..view.len() {
+        let b: u8 = view[i]
+        if b == 10u8 || b == 13u8 {
+            if i > start {
+                let part: str = std.bytes.to_str(view[start..i]) ?? ""
+                let trimmed: str = part.trim()
+                if !trimmed.is_empty() {
+                    lines.push(trimmed.clone())
+                }
+            }
+            start = i + 1u64
+        }
+    }
+    let rest: std.bytes.Bytes = std.bytes.Bytes.new()
+    if start < view.len() {
+        rest.push_bytes(view[start..view.len()])
+    }
+    (lines, move rest)
+}
+
+fn pull_tail_line(buf: std.bytes.Bytes) -> str {
+    let view = buf.view_of()
+    if view.len() == 0u64 { return "" }
+    let part: str = std.bytes.to_str(view) ?? ""
+    let trimmed: str = part.trim()
+    trimmed.clone()
+}
+
+fn pull_send_progress(events: std.sync.Sink<PullEvent>, lines: Vec<str>) {
+    for line in lines {
+        let _ = events.try_send(PullEvent.Progress { message: line.clone() })
+    }
+}
+
+fn pull_send_terminal(
+    cancel: std.tasks.CancelSource,
+    events: std.sync.Sink<PullEvent>,
+    move ev: PullEvent,
+) needs { std.sys.Clock } {
+    let pending: PullEvent = move ev
+    let attempts: u64 = 0u64
+    while attempts < 400u64 {
+        if cancel.is_cancelled() {
+            return
+        }
+        match events.try_send(pending) {
+            .Ok(_) => return,
+            .Err(.Closed { item }) => {
+                let _ = item
+                return
+            }
+            .Err(.Full { item }) => {
+                pending = move item
+                std.sys.Clock.sleep(std.time.millis(5i64))
+            }
+        }
+        attempts += 1u64
+    }
+    let _ = pending
+}
+
+fn run_pull_stream(
+    prefix: [str],
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<PullCommand>,
+    events: std.sync.Sink<PullEvent>,
+    reference: str,
+) needs { std.sys.Clock, std.sys.Process } {
+    let args: Vec<str> = Vec.new()
+    args.push("pull")
+    args.push(reference.clone())
+    let cmd = podman_command(prefix, args)
+    let child_res: std.Result<std.sys.IoChild, std.sys.IoError> = try {
+        std.Result.Ok(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    let child: std.sys.IoChild = match move child_res {
+        .Ok(c) => c,
+        .Err(err) => {
+            if !cancel.is_cancelled() {
+                pull_send_terminal(cancel, events, PullEvent.Failed { message: podman_process_error_message(err) })
+            }
+            return
+        }
+    }
+    let out_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let err_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let all_out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let all_err: std.bytes.Bytes = std.bytes.Bytes.new()
+    let out_eof: bool = false
+    let err_eof: bool = false
+    let keep_going: bool = true
+    while keep_going {
+        if cancel.is_cancelled() {
+            child.abort()
+            return
+        }
+        let recv_res: std.Result<PullCommand, std.sync.TryRecvError> = commands.try_recv()
+        match move recv_res {
+            .Ok(cmd) => match cmd {
+                PullCommand.Cancel => {
+                    child.abort()
+                    if !cancel.is_cancelled() {
+                        pull_send_terminal(cancel, events, PullEvent.Cancelled)
+                    }
+                    return
+                }
+                PullCommand.Start { reference: _ } => {}
+            }
+            .Err(.Closed) => {
+                child.abort()
+                return
+            }
+            .Err(.Empty) => {}
+        }
+        if out_eof && err_eof {
+            keep_going = false
+        } else {
+            if !out_eof {
+                let chunk = std.bytes.Bytes.with_capacity(1024u64)
+                let read_res: std.Result<u64, std.sys.IoError> = try {
+                    std.Result.Ok(child.read_stdout_within(mut chunk, 5_000_000u64)?)
+                } catch {
+                    std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+                }
+                match move read_res {
+                    .Ok(n) => {
+                        if n == 0u64 {
+                            out_eof = true
+                        } else {
+                            let view = chunk.view_of()
+                            all_out.push_bytes(view)
+                            out_buf.push_bytes(view)
+                            let (lines, next_buf) = pull_take_lines(out_buf)
+                            out_buf = move next_buf
+                            pull_send_progress(events, lines)
+                        }
+                    }
+                    .Err(err) => {
+                        if !(err.kind is std.sys.IoKind.TimedOut) && !(err.kind is std.sys.IoKind.WouldBlock) && !std.sys.IoKind.is_interrupted(err.kind) {
+                            child.abort()
+                            if !cancel.is_cancelled() {
+                                pull_send_terminal(cancel, events, PullEvent.Failed { message: "Could not read Podman pull output: ${std.sys.IoKind.message(err.kind)}" })
+                            }
+                            return
+                        }
+                    }
+                }
+            }
+            if !err_eof {
+                let chunk = std.bytes.Bytes.with_capacity(1024u64)
+                let read_res: std.Result<u64, std.sys.IoError> = try {
+                    std.Result.Ok(child.read_stderr_within(mut chunk, 5_000_000u64)?)
+                } catch {
+                    std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+                }
+                match move read_res {
+                    .Ok(n) => {
+                        if n == 0u64 {
+                            err_eof = true
+                        } else {
+                            let view = chunk.view_of()
+                            all_err.push_bytes(view)
+                            err_buf.push_bytes(view)
+                            let (lines, next_buf) = pull_take_lines(err_buf)
+                            err_buf = move next_buf
+                            pull_send_progress(events, lines)
+                        }
+                    }
+                    .Err(err) => {
+                        if !(err.kind is std.sys.IoKind.TimedOut) && !(err.kind is std.sys.IoKind.WouldBlock) && !std.sys.IoKind.is_interrupted(err.kind) {
+                            child.abort()
+                            if !cancel.is_cancelled() {
+                                pull_send_terminal(cancel, events, PullEvent.Failed { message: "Could not read Podman pull output: ${std.sys.IoKind.message(err.kind)}" })
+                            }
+                            return
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if cancel.is_cancelled() {
+        child.abort()
+        return
+    }
+    let out_tail: str = pull_tail_line(out_buf)
+    if !out_tail.is_empty() {
+        let _ = events.try_send(PullEvent.Progress { message: out_tail })
+    }
+    let err_tail: str = pull_tail_line(err_buf)
+    if !err_tail.is_empty() {
+        let _ = events.try_send(PullEvent.Progress { message: err_tail })
+    }
+    let close_res: std.Result<std.sys.Output, std.sys.IoError> = try {
+        std.Result.Ok(child.close()?)
+    } catch {
+        std.sys.IoError { kind, path } => std.Result.Err(std.sys.IoError { kind, path })
+    }
+    match move close_res {
+        .Ok(output) => {
+            if exit_ok(output.status) {
+                pull_send_terminal(cancel, events, PullEvent.Finished)
+            } else {
+                let out_text: str = std.bytes.to_str(all_out.view_of()) ?? ""
+                let err_text: str = std.bytes.to_str(all_err.view_of()) ?? ""
+                let synthetic: std.sys.Output = std.sys.Output {
+                    status: output.status
+                    stdout: out_text
+                    stderr: err_text
+                }
+                let detail: str = podman_failure_detail(synthetic)
+                pull_send_terminal(cancel, events, PullEvent.Failed { message: detail })
+            }
+        }
+        .Err(err) => {
+            pull_send_terminal(cancel, events, PullEvent.Failed { message: "Could not finish Podman pull: ${std.text.show(err)}" })
+        }
+    }
+}
+
+fn pull_worker_core(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<PullCommand>,
+    events: std.sync.Sink<PullEvent>,
+    prefix: [str],
+) needs { std.sys.Clock, std.sys.Process } {
+    loop {
+        if cancel.is_cancelled() {
+            break
+        }
+        let recv_res: std.Result<PullCommand, std.sync.TryRecvError> = commands.try_recv()
+        match move recv_res {
+            .Ok(cmd) => {
+                match cmd {
+                    PullCommand.Start { reference } => {
+                        run_pull_stream(prefix, cancel, commands, events, reference)
+                    }
+                    PullCommand.Cancel => {}
+                }
+            }
+            .Err(.Closed) => break,
+            .Err(.Empty) => std.sys.Clock.sleep(std.time.millis(4i64)),
+        }
+    }
+}
+
+priv fn pull_worker_with(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<PullCommand>,
+    events: std.sync.Sink<PullEvent>,
+    prefix: [str],
+) needs { std.sys.Clock, std.sys.Process } {
+    pull_worker_core(cancel, commands, events, prefix)
+}
+
+pub fn pull_worker(
+    cancel: std.tasks.CancelSource,
+    commands: std.sync.Channel<PullCommand>,
+    events: std.sync.Sink<PullEvent>,
+) needs { std.sys.Clock, std.sys.Process } {
+    pull_worker_core(cancel, commands, events, ["podman"])
+}

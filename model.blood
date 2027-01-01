@@ -4,7 +4,25 @@ namespace app
 
 @derive(std.Json, Eq) pub struct Container { Id: str, Names: Vec<str>, Image: str, State: str, Status: str, Ports: Vec<Port> }
 
-@derive(std.Json, Eq) pub struct Image { Id: str, Repository: str, Tag: str, Size: u64 }
+@derive(Eq) pub struct Image { pub Id: str, pub Reference: str, pub Size: u64, pub InUse: bool }
+
+@derive(Eq) pub struct Pod { pub Id: str, pub Name: str, pub State: str, pub Status: str, pub Containers: u64, pub Networks: str }
+
+@derive(Eq) pub struct Volume { pub Name: str, pub Driver: str, pub Mountpoint: str, pub InUse: bool }
+
+@derive(Eq) pub struct Network { pub Id: str, pub Name: str, pub Driver: str, pub Subnet: str }
+
+@derive(Copy, Eq, Show) pub enum ResourceKind { Container, Image, Pod, Volume, Network }
+
+@derive(Eq) pub struct ResourceKey { pub kind: ResourceKind, pub id: str }
+
+@derive(Eq) pub enum Resource {
+    Container { value: Container }
+    Image { value: Image }
+    Pod { value: Pod }
+    Volume { value: Volume }
+    Network { value: Network }
+}
 
 // Podman CLI JSON shapes (extra fields ignored by decoder)
 @derive(std.Json) pub struct PodmanPort { host_port: u32, container_port: u32, protocol: str }
@@ -25,13 +43,24 @@ pub enum MachineEvent { Started, Failed { message: str } }
 
 pub enum SampleEvent { Started, Failed { message: str } }
 
+pub enum PullCommand {
+    Start { reference: str }
+    Cancel
+}
+
+pub enum PullEvent {
+    Progress { message: str }
+    Finished
+    Failed { message: str }
+    Cancelled
+}
+
 @derive(Copy, Eq) pub enum TrayStatus { Idle, Offline, Online { running: u64, total: u64 } }
 
 @derive(Copy, Eq, Show) pub enum Section { Containers, Images, Pods, Volumes, Networks }
 
 @derive(Copy, Eq, Show) pub enum InspectorTab { Details, Logs, Inspect, Metrics }
 
-@derive(Copy, Eq, Show) pub enum ActionVerb { Start, Stop, Restart, Remove }
 
 @derive(Copy, Eq) pub enum SortKey { Name, State, Image }
 @derive(Copy, Eq) pub enum SortDir { Asc, Desc }
@@ -98,15 +127,18 @@ pub struct ExecSession {
 }
 
 pub struct PendingAction {
-    pub id: str
+    pub key: ResourceKey
     pub verb: ActionVerb
+    pub progress: str = ""
+    pub cancellable: bool = false
 }
 
 pub enum Mode {
     Browse
     Inspect { id: str, name: str, tab: InspectorTab, text: str }
     Exec { session: ExecSession }
-    ConfirmRemove { id: str, name: str }
+    ConfirmAction { key: ResourceKey, verb: ActionVerb, name: str }
+    PullImage { field: ui.TextField }
 }
 
 pub struct PaletteState {
@@ -116,20 +148,21 @@ pub struct PaletteState {
 
 pub enum Overlay {
     None
-    RowMenu { id: str }
+    RowMenu { key: ResourceKey }
     Palette { state: PaletteState }
 }
 
-@derive(Copy, Eq, Show) pub enum PaletteKind { Action, Container, Section, Preference }
+@derive(Copy, Eq, Show) pub enum PaletteKind { Action, Container, Section, Preference, Resource }
 
-@derive(Copy, Eq, Show) pub enum PaletteAction {
+@derive(Eq) pub enum PaletteAction {
     Refresh
     Section { section: Section }
     ToggleTheme
     ToggleMotion
     Inspector { tab: InspectorTab }
     Exec
-    Verb { verb: ActionVerb }
+    Verb { key: ResourceKey, verb: ActionVerb }
+    PullImage
 }
 
 pub struct PaletteCommand {
@@ -154,7 +187,7 @@ pub struct AppState {
     overlay: Overlay = Overlay.None
     chrome_rect: Option<ChromeRect> = Option.None
     section: Section = Section.Containers
-    section_text: str = ""
+    resources: Vec<Resource> = Vec.new()
     section_loaded: bool = false
     pending: Option<PendingAction> = Option.None
     theme_mode: ThemeMode = ThemeMode.Dark
@@ -169,6 +202,8 @@ pub struct AppState {
     sample: SamplePhase = SamplePhase.Idle
     sample_commands: Option<std.sync.Sink<SampleCommand>> = Option.None
     sample_events: Option<std.sync.Channel<SampleEvent>> = Option.None
+    pull_commands: Option<std.sync.Sink<PullCommand>> = Option.None
+    pull_events: Option<std.sync.Channel<PullEvent>> = Option.None
 }
 
 pub enum Msg {
@@ -177,7 +212,7 @@ pub enum Msg {
     SelectSection { section: Section }
     ToggleTheme
     ToggleMotion
-    OpenRowMenu { id: str }
+    OpenRowMenu { key: ResourceKey }
     OverlayClose
     PaletteOpen
     PaletteClose
@@ -188,13 +223,16 @@ pub enum Msg {
     OpenInspector { id: str, tab: InspectorTab }
     InspectorTab { tab: InspectorTab }
     CloseInspector
-    Start { id: str }
-    Stop { id: str }
-    Restart { id: str }
-    Remove { id: str }
-    ConfirmRemove { id: str }
-    CancelRemove
-    ActionFinish { id: str, verb: ActionVerb }
+    Action { key: ResourceKey, verb: ActionVerb }
+    ConfirmAction { key: ResourceKey, verb: ActionVerb }
+    CancelAction
+    ActionFinish { key: ResourceKey, verb: ActionVerb }
+    PullOpen
+    PullChange { change: ui.FieldChange }
+    PullSubmit
+    PullCancel
+    PullAbort
+    PullPoll
     StartMachine
     MachinePoll
     RunSample
@@ -255,6 +293,7 @@ pub fn action_verb_label(verb: ActionVerb) -> str {
         ActionVerb.Start => "Start"
         ActionVerb.Stop => "Stop"
         ActionVerb.Restart => "Restart"
+        ActionVerb.Pull => "Pull"
         ActionVerb.Remove => "Remove"
     }
 }
@@ -264,6 +303,7 @@ pub fn optimistic_verb_label(verb: ActionVerb) -> str {
         ActionVerb.Start => "starting"
         ActionVerb.Stop => "stopping"
         ActionVerb.Restart => "restarting"
+        ActionVerb.Pull => "pulling"
         ActionVerb.Remove => "removing"
     }
 }
@@ -273,16 +313,8 @@ pub fn optimistic_action_label(verb: ActionVerb) -> str {
         ActionVerb.Start => "Starting…"
         ActionVerb.Stop => "Stopping…"
         ActionVerb.Restart => "Restarting…"
+        ActionVerb.Pull => "Pulling…"
         ActionVerb.Remove => "Removing…"
-    }
-}
-
-pub fn action_valid_for_state(verb: ActionVerb, state: str) -> bool {
-    match verb {
-        ActionVerb.Start => state != "running"
-        ActionVerb.Stop => state == "running"
-        ActionVerb.Restart => state == "running" || state == "exited" || state == "paused"
-        ActionVerb.Remove => true
     }
 }
 
@@ -294,9 +326,9 @@ pub fn exec_available(state: str) -> bool {
     state == "running"
 }
 
-pub fn active_pending_verb(pending: Option<PendingAction>, id: str) -> Option<ActionVerb> {
+pub fn active_pending_verb(pending: Option<PendingAction>, key: ResourceKey) -> Option<ActionVerb> {
     match pending {
-        .Some(p) => if p.id == id { .Some(p.verb) } else { .None }
+        .Some(p) => if p.key.kind == key.kind && p.key.id == key.id { .Some(p.verb) } else { .None }
         .None => .None
     }
 }
@@ -306,6 +338,7 @@ pub fn event_verb_label(verb: ActionVerb) -> str {
         ActionVerb.Start => "start"
         ActionVerb.Stop => "stop"
         ActionVerb.Restart => "restart"
+        ActionVerb.Pull => "pull"
         ActionVerb.Remove => "rm"
     }
 }
@@ -315,6 +348,100 @@ pub fn action_done_label(verb: ActionVerb) -> str {
         ActionVerb.Start => "started"
         ActionVerb.Stop => "stopped"
         ActionVerb.Restart => "restarted"
+        ActionVerb.Pull => "pulled"
         ActionVerb.Remove => "removed"
+    }
+}
+
+fn resource_display_names(names: Vec<str>, fallback: str) -> str {
+    let joined: str = std.text.join(names, ", ")
+    if joined.is_empty() { fallback } else { joined }
+}
+
+fn format_resource_size(size: u64) -> str {
+    if size >= 1_073_741_824u64 {
+        return "${size / 1_073_741_824u64} GB"
+    }
+    let mb: u64 = size / 1_048_576u64
+    if mb > 0u64 { return "${mb} MB" }
+    let kb: u64 = size / 1024u64
+    if kb > 0u64 { return "${kb} KB" }
+    "${size} B"
+}
+
+pub fn resource_kind(r: Resource) -> ResourceKind {
+    match r {
+        Resource.Container { .. } => ResourceKind.Container
+        Resource.Image { .. } => ResourceKind.Image
+        Resource.Pod { .. } => ResourceKind.Pod
+        Resource.Volume { .. } => ResourceKind.Volume
+        Resource.Network { .. } => ResourceKind.Network
+    }
+}
+
+pub fn resource_id(r: Resource) -> str {
+    match r {
+        Resource.Container { value: c } => c.Id.clone()
+        Resource.Image { value: img } => img.Id.clone()
+        Resource.Pod { value: p } => p.Id.clone()
+        Resource.Volume { value: v } => v.Name.clone()
+        Resource.Network { value: n } => n.Name.clone()
+    }
+}
+
+pub fn resource_key(r: Resource) -> ResourceKey {
+    ResourceKey { kind: resource_kind(r), id: resource_id(r) }
+}
+
+pub fn resource_name(r: Resource) -> str {
+    match r {
+        Resource.Container { value: c } => resource_display_names(c.Names, c.Id)
+        Resource.Image { value: img } => if img.Reference.is_empty() { img.Id.clone() } else { img.Reference.clone() }
+        Resource.Pod { value: p } => if p.Name.is_empty() { p.Id.clone() } else { p.Name.clone() }
+        Resource.Volume { value: v } => v.Name.clone()
+        Resource.Network { value: n } => if n.Name.is_empty() { n.Id.clone() } else { n.Name.clone() }
+    }
+}
+
+pub fn resource_state(r: Resource) -> str {
+    match r {
+        Resource.Container { value: c } => c.State.clone()
+        Resource.Image { value: img } => if img.InUse { "in-use" } else { "unused" }
+        Resource.Pod { value: p } => p.State.clone()
+        Resource.Volume { value: v } => if v.InUse { "in-use" } else { "unused" }
+        Resource.Network { .. } => "available"
+    }
+}
+
+pub fn resource_meta(r: Resource) -> str {
+    match r {
+        Resource.Container { value: c } => {
+            let ports: str = ports_label(c.Ports)
+            if ports.is_empty() { c.Image.clone() } else { "${c.Image} · ${ports}" }
+        }
+        Resource.Image { value: img } => {
+            let size: str = format_resource_size(img.Size)
+            if img.Id.is_empty() { size } else { "${size} · ${img.Id}" }
+        }
+        Resource.Pod { value: p } => {
+            let parts: Vec<str> = Vec.new()
+            if !p.Status.is_empty() { parts.push(p.Status.clone()) }
+            parts.push("${p.Containers} containers")
+            if !p.Networks.is_empty() { parts.push(p.Networks.clone()) }
+            std.text.join(parts, " · ")
+        }
+        Resource.Volume { value: v } => {
+            let parts: Vec<str> = Vec.new()
+            if !v.Driver.is_empty() { parts.push(v.Driver.clone()) }
+            if !v.Mountpoint.is_empty() { parts.push(v.Mountpoint.clone()) }
+            std.text.join(parts, " · ")
+        }
+        Resource.Network { value: n } => {
+            let parts: Vec<str> = Vec.new()
+            if !n.Driver.is_empty() { parts.push(n.Driver.clone()) }
+            if !n.Subnet.is_empty() { parts.push(n.Subnet.clone()) }
+            if !n.Id.is_empty() { parts.push(n.Id.clone()) }
+            std.text.join(parts, " · ")
+        }
     }
 }

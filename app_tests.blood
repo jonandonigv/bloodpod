@@ -446,3 +446,421 @@ test "sample create failure maps name conflict and passes through real stderr" {
     }
     assert sample_create_failure_message(other) == "Error: pulling image: connection refused"
 }
+
+fn test_spec_or_default(kind: ResourceKind, verb: ActionVerb) -> ActionSpec {
+    match action_spec(kind, verb) {
+        .Some(spec) => spec
+        .None => ActionSpec { precondition: Precondition.None, execution: Execution.Instant, failure: FailureSurface.ActionBadge, destructive: false }
+    }
+}
+
+test "action matrix declares preconditions execution failure surfaces and destructiveness for every kind" {
+    assert action_spec(ResourceKind.Container, ActionVerb.Start) is .Some(_)
+    for verb in [ActionVerb.Start, ActionVerb.Stop, ActionVerb.Restart] {
+        let spec = test_spec_or_default(ResourceKind.Container, verb)
+        assert spec.precondition == Precondition.None
+        assert spec.execution is Execution.Instant
+        assert spec.failure is FailureSurface.ActionBadge
+        assert !spec.destructive
+    }
+    let container_remove = test_spec_or_default(ResourceKind.Container, ActionVerb.Remove)
+    assert container_remove.precondition == Precondition.None
+    assert container_remove.execution is Execution.Instant
+    assert container_remove.failure is FailureSurface.ActionBadge
+    assert container_remove.destructive
+    assert action_spec(ResourceKind.Container, ActionVerb.Pull) is .None
+
+    let image_pull = test_spec_or_default(ResourceKind.Image, ActionVerb.Pull)
+    assert image_pull.precondition == Precondition.None
+    assert image_pull.execution is Execution.LongRunning
+    assert image_pull.failure is FailureSurface.OperationPanel
+    assert !image_pull.destructive
+    let image_remove = test_spec_or_default(ResourceKind.Image, ActionVerb.Remove)
+    assert image_remove.precondition == Precondition.InUse { policy: InUsePolicy.Cascade }
+    assert image_remove.execution is Execution.Instant
+    assert image_remove.failure is FailureSurface.ActionBadge
+    assert image_remove.destructive
+    assert action_spec(ResourceKind.Image, ActionVerb.Start) is .None
+    assert action_spec(ResourceKind.Image, ActionVerb.Stop) is .None
+    assert action_spec(ResourceKind.Image, ActionVerb.Restart) is .None
+
+    for verb in [ActionVerb.Start, ActionVerb.Stop, ActionVerb.Restart] {
+        let spec = test_spec_or_default(ResourceKind.Pod, verb)
+        assert spec.precondition == Precondition.None
+        assert spec.execution is Execution.Instant
+        assert spec.failure is FailureSurface.ActionBadge
+        assert !spec.destructive
+    }
+    let pod_remove = test_spec_or_default(ResourceKind.Pod, ActionVerb.Remove)
+    assert pod_remove.precondition == Precondition.InUse { policy: InUsePolicy.Cascade }
+    assert pod_remove.execution is Execution.Instant
+    assert pod_remove.failure is FailureSurface.ActionBadge
+    assert pod_remove.destructive
+    assert action_spec(ResourceKind.Pod, ActionVerb.Pull) is .None
+
+    let volume_remove = test_spec_or_default(ResourceKind.Volume, ActionVerb.Remove)
+    assert volume_remove.precondition == Precondition.InUse { policy: InUsePolicy.Block }
+    assert volume_remove.execution is Execution.Instant
+    assert volume_remove.failure is FailureSurface.ActionBadge
+    assert volume_remove.destructive
+    assert action_spec(ResourceKind.Volume, ActionVerb.Start) is .None
+    assert action_spec(ResourceKind.Volume, ActionVerb.Pull) is .None
+
+    let network_remove = test_spec_or_default(ResourceKind.Network, ActionVerb.Remove)
+    assert network_remove.precondition == Precondition.InUse { policy: InUsePolicy.Force }
+    assert network_remove.execution is Execution.Instant
+    assert network_remove.failure is FailureSurface.ActionBadge
+    assert network_remove.destructive
+    assert action_spec(ResourceKind.Network, ActionVerb.Stop) is .None
+    assert action_spec(ResourceKind.Network, ActionVerb.Pull) is .None
+}
+
+test "kind verbs derive from the action matrix" {
+    let container = kind_verbs(ResourceKind.Container)
+    assert container.len() == 4u64
+    assert container[0u64] is ActionVerb.Start
+    assert container[1u64] is ActionVerb.Stop
+    assert container[2u64] is ActionVerb.Restart
+    assert container[3u64] is ActionVerb.Remove
+    let image = kind_verbs(ResourceKind.Image)
+    assert image.len() == 2u64
+    assert image[0u64] is ActionVerb.Pull
+    assert image[1u64] is ActionVerb.Remove
+    let pod = kind_verbs(ResourceKind.Pod)
+    assert pod.len() == 4u64
+    assert pod[0u64] is ActionVerb.Start
+    assert pod[3u64] is ActionVerb.Remove
+    let volume = kind_verbs(ResourceKind.Volume)
+    assert volume.len() == 1u64
+    assert volume[0u64] is ActionVerb.Remove
+    let network = kind_verbs(ResourceKind.Network)
+    assert network.len() == 1u64
+    assert network[0u64] is ActionVerb.Remove
+}
+
+test "state guards keep container behavior and normalize pod states across images volumes networks" {
+    assert action_allowed(ResourceKind.Container, ActionVerb.Start, "exited")
+    assert !action_allowed(ResourceKind.Container, ActionVerb.Start, "running")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Stop, "running")
+    assert !action_allowed(ResourceKind.Container, ActionVerb.Stop, "created")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Restart, "paused")
+    assert !action_allowed(ResourceKind.Container, ActionVerb.Restart, "created")
+    assert action_allowed(ResourceKind.Container, ActionVerb.Remove, "created")
+    assert !action_allowed(ResourceKind.Container, ActionVerb.Pull, "running")
+
+    assert !action_allowed(ResourceKind.Pod, ActionVerb.Start, "Running")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Stop, "running")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Restart, "Running")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Start, "Created")
+    assert !action_allowed(ResourceKind.Pod, ActionVerb.Stop, "created")
+    assert !action_allowed(ResourceKind.Pod, ActionVerb.Restart, "created")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Start, "Stopped")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Restart, "Stopped")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Restart, "Degraded")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Restart, "Exited")
+    assert !action_allowed(ResourceKind.Pod, ActionVerb.Stop, "degraded")
+    assert action_allowed(ResourceKind.Pod, ActionVerb.Remove, "Created")
+    assert !action_allowed(ResourceKind.Pod, ActionVerb.Pull, "Running")
+
+    assert action_allowed(ResourceKind.Image, ActionVerb.Remove, "in-use")
+    assert action_allowed(ResourceKind.Image, ActionVerb.Remove, "unused")
+    assert action_allowed(ResourceKind.Image, ActionVerb.Pull, "")
+    assert !action_allowed(ResourceKind.Image, ActionVerb.Start, "unused")
+
+    assert action_allowed(ResourceKind.Volume, ActionVerb.Remove, "in-use")
+    assert action_allowed(ResourceKind.Volume, ActionVerb.Remove, "unused")
+    assert !action_allowed(ResourceKind.Volume, ActionVerb.Pull, "unused")
+
+    assert action_allowed(ResourceKind.Network, ActionVerb.Remove, "available")
+    assert !action_allowed(ResourceKind.Network, ActionVerb.Restart, "available")
+}
+
+test "action args encode podman verbs and force policy" {
+    let container_key = ResourceKey { kind: ResourceKind.Container, id: "cid" }
+    let start = action_args(container_key, ActionVerb.Start, test_spec_or_default(ResourceKind.Container, ActionVerb.Start))
+    assert start.len() == 2u64
+    assert start[0u64] == "start" && start[1u64] == "cid"
+    let remove = action_args(container_key, ActionVerb.Remove, test_spec_or_default(ResourceKind.Container, ActionVerb.Remove))
+    assert remove.len() == 2u64
+    assert remove[0u64] == "rm" && remove[1u64] == "cid"
+
+    let image_key = ResourceKey { kind: ResourceKind.Image, id: "docker.io/library/alpine:latest" }
+    let pull = action_args(image_key, ActionVerb.Pull, test_spec_or_default(ResourceKind.Image, ActionVerb.Pull))
+    assert pull.len() == 2u64
+    assert pull[0u64] == "pull" && pull[1u64] == "docker.io/library/alpine:latest"
+    let image_remove = action_args(ResourceKey { kind: ResourceKind.Image, id: "img-1" }, ActionVerb.Remove, test_spec_or_default(ResourceKind.Image, ActionVerb.Remove))
+    assert image_remove.len() == 3u64
+    assert image_remove[0u64] == "rmi"
+    assert image_remove[1u64] == "--force"
+    assert image_remove[2u64] == "img-1"
+
+    let pod_key = ResourceKey { kind: ResourceKind.Pod, id: "pod-1" }
+    let pod_start = action_args(pod_key, ActionVerb.Start, test_spec_or_default(ResourceKind.Pod, ActionVerb.Start))
+    assert pod_start.len() == 3u64
+    assert pod_start[0u64] == "pod" && pod_start[1u64] == "start" && pod_start[2u64] == "pod-1"
+    let pod_stop = action_args(pod_key, ActionVerb.Stop, test_spec_or_default(ResourceKind.Pod, ActionVerb.Stop))
+    assert pod_stop[0u64] == "pod" && pod_stop[1u64] == "stop" && pod_stop[2u64] == "pod-1"
+    let pod_restart = action_args(pod_key, ActionVerb.Restart, test_spec_or_default(ResourceKind.Pod, ActionVerb.Restart))
+    assert pod_restart[0u64] == "pod" && pod_restart[1u64] == "restart" && pod_restart[2u64] == "pod-1"
+    let pod_remove = action_args(pod_key, ActionVerb.Remove, test_spec_or_default(ResourceKind.Pod, ActionVerb.Remove))
+    assert pod_remove.len() == 4u64
+    assert pod_remove[0u64] == "pod" && pod_remove[1u64] == "rm"
+    assert pod_remove[2u64] == "--force" && pod_remove[3u64] == "pod-1"
+
+    let volume_key = ResourceKey { kind: ResourceKind.Volume, id: "vol-1" }
+    let volume_remove = action_args(volume_key, ActionVerb.Remove, test_spec_or_default(ResourceKind.Volume, ActionVerb.Remove))
+    assert volume_remove.len() == 3u64
+    assert volume_remove[0u64] == "volume" && volume_remove[1u64] == "rm" && volume_remove[2u64] == "vol-1"
+    let has_force: bool = false
+    for a in volume_remove {
+        if a == "--force" { has_force = true }
+    }
+    assert !has_force
+
+    let network_key = ResourceKey { kind: ResourceKind.Network, id: "podman" }
+    let network_remove = action_args(network_key, ActionVerb.Remove, test_spec_or_default(ResourceKind.Network, ActionVerb.Remove))
+    assert network_remove.len() == 4u64
+    assert network_remove[0u64] == "network" && network_remove[1u64] == "rm"
+    assert network_remove[2u64] == "--force" && network_remove[3u64] == "podman"
+}
+
+test "confirmation titles and policy details are explicit" {
+    assert confirm_title(ResourceKind.Container, ActionVerb.Remove) == "Remove container"
+    assert confirm_title(ResourceKind.Image, ActionVerb.Remove) == "Remove image"
+    assert confirm_title(ResourceKind.Pod, ActionVerb.Remove) == "Remove pod"
+    assert confirm_title(ResourceKind.Volume, ActionVerb.Remove) == "Remove volume"
+    assert confirm_title(ResourceKind.Network, ActionVerb.Remove) == "Remove network"
+
+    let container_spec = test_spec_or_default(ResourceKind.Container, ActionVerb.Remove)
+    let container_detail = confirm_detail(ResourceKind.Container, ActionVerb.Remove, container_spec.precondition, "web")
+    assert container_detail.contains("permanently deletes the container")
+    assert container_detail.contains("web")
+
+    let image_spec = test_spec_or_default(ResourceKind.Image, ActionVerb.Remove)
+    let image_detail = confirm_detail(ResourceKind.Image, ActionVerb.Remove, image_spec.precondition, "nginx:latest")
+    assert image_detail.contains("cascades")
+    assert image_detail.contains("containers")
+
+    let pod_spec = test_spec_or_default(ResourceKind.Pod, ActionVerb.Remove)
+    let pod_detail = confirm_detail(ResourceKind.Pod, ActionVerb.Remove, pod_spec.precondition, "webpod")
+    assert pod_detail.contains("cascades")
+    assert pod_detail.contains("containers")
+
+    let volume_spec = test_spec_or_default(ResourceKind.Volume, ActionVerb.Remove)
+    let volume_detail = confirm_detail(ResourceKind.Volume, ActionVerb.Remove, volume_spec.precondition, "data")
+    assert volume_detail.contains("refused")
+    assert volume_detail.contains("in use")
+
+    let network_spec = test_spec_or_default(ResourceKind.Network, ActionVerb.Remove)
+    let network_detail = confirm_detail(ResourceKind.Network, ActionVerb.Remove, network_spec.precondition, "podman")
+    assert network_detail.contains("Force")
+    assert network_detail.contains("attached containers")
+}
+
+test "podman images JSON parses repository reference size and in-use state" {
+    let raw = "[{\"Id\":\"sha256:abc\",\"Repository\":\"docker.io/library/alpine\",\"Tag\":\"latest\",\"Size\":10485760,\"Containers\":2,\"Extra\":\"ignored\"},{\"Id\":\"sha256:def\",\"Repository\":\"docker.io/library/nginx\",\"Tag\":\"latest\",\"Size\":2048,\"Containers\":0}]"
+    let images = try { parse_podman_images(raw)? } catch { std.json.Bad { .. } => Vec.new<Image>() }
+    assert images.len() == 2u64
+    assert images[0u64].Id == "sha256:abc"
+    assert images[0u64].Reference == "docker.io/library/alpine:latest"
+    assert images[0u64].Size == 10485760u64
+    assert images[0u64].InUse
+    assert images[1u64].Reference == "docker.io/library/nginx:latest"
+    assert images[1u64].Size == 2048u64
+    assert !images[1u64].InUse
+    let nullable = "[{\"Id\":\"sha256:solo\",\"Repository\":null,\"Tag\":null,\"Size\":null,\"Containers\":null}]"
+    let sparse = try { parse_podman_images(nullable)? } catch { std.json.Bad { .. } => Vec.new<Image>() }
+    assert sparse.len() == 1u64
+    assert sparse[0u64].Reference == "sha256:solo"
+    assert sparse[0u64].Size == 0u64
+    assert !sparse[0u64].InUse
+}
+
+test "podman pod ls JSON parses status containers networks and extra fields" {
+    let raw = "[{\"Id\":\"pod-1\",\"Name\":\"webpod\",\"Status\":\"Running\",\"Created\":\"2026-01-01T00:00:00Z\",\"Containers\":[{\"Id\":\"c1\",\"Names\":[\"web\"],\"Status\":\"running\",\"RestartCount\":0},{\"Id\":\"c2\",\"Names\":[\"api\"],\"Status\":\"running\",\"RestartCount\":1}],\"Networks\":[\"podman\",\"bridge\"]},{\"Id\":\"pod-2\",\"Name\":\"idle\",\"Status\":\"Created\",\"Containers\":[],\"Networks\":null}]"
+    let pods = try { parse_podman_pods(raw)? } catch { std.json.Bad { .. } => Vec.new<Pod>() }
+    assert pods.len() == 2u64
+    assert pods[0u64].Id == "pod-1"
+    assert pods[0u64].Name == "webpod"
+    assert pods[0u64].State == "running"
+    assert pods[0u64].Status == "Running"
+    assert pods[0u64].Containers == 2u64
+    assert pods[0u64].Networks == "podman, bridge"
+    assert pods[1u64].State == "created"
+    assert pods[1u64].Containers == 0u64
+    assert pods[1u64].Networks == ""
+}
+
+test "podman volume ls JSON parses driver mountpoint and mount count" {
+    let raw = "[{\"Name\":\"data\",\"Driver\":\"local\",\"Mountpoint\":\"/var/lib/containers/storage/volumes/data/_data\",\"MountCount\":1,\"Labels\":{}},{\"Name\":\"scratch\",\"Driver\":\"local\",\"Mountpoint\":\"/tmp/scratch\",\"MountCount\":0}]"
+    let volumes = try { parse_podman_volumes(raw)? } catch { std.json.Bad { .. } => Vec.new<Volume>() }
+    assert volumes.len() == 2u64
+    assert volumes[0u64].Name == "data"
+    assert volumes[0u64].Driver == "local"
+    assert volumes[0u64].Mountpoint == "/var/lib/containers/storage/volumes/data/_data"
+    assert volumes[0u64].InUse
+    assert volumes[1u64].Name == "scratch"
+    assert !volumes[1u64].InUse
+    let sparse = "[{\"Name\":\"sparse\"}]"
+    let parsed = try { parse_podman_volumes(sparse)? } catch { std.json.Bad { .. } => Vec.new<Volume>() }
+    assert parsed.len() == 1u64
+    assert parsed[0u64].Driver == ""
+    assert !parsed[0u64].InUse
+}
+
+test "podman network ls JSON parses lowercase fields and subnets" {
+    let raw = "[{\"name\":\"podman\",\"id\":\"net-1\",\"driver\":\"bridge\",\"subnets\":[{\"subnet\":\"10.88.0.0/16\",\"gateway\":\"10.88.0.1\"}],\"extra\":true},{\"name\":\"isolated\",\"id\":\"net-2\",\"driver\":\"bridge\",\"subnets\":null}]"
+    let networks = try { parse_podman_networks(raw)? } catch { std.json.Bad { .. } => Vec.new<Network>() }
+    assert networks.len() == 2u64
+    assert networks[0u64].Id == "net-1"
+    assert networks[0u64].Name == "podman"
+    assert networks[0u64].Driver == "bridge"
+    assert networks[0u64].Subnet == "10.88.0.0/16"
+    assert networks[1u64].Name == "isolated"
+    assert networks[1u64].Subnet == ""
+}
+
+test "resource helpers key by kind and stable id with display names states and meta" {
+    let names: Vec<str> = Vec.new()
+    names.push("web-app")
+    let ports: Vec<Port> = Vec.new()
+    ports.push(Port { host_port: 8080u32, container_port: 80u32, protocol: "tcp" })
+    let c = Container { Id: "cid-1", Names: names, Image: "nginx", State: "running", Status: "Up", Ports: ports }
+    let cr = Resource.Container { value: c }
+    let ck = resource_key(cr)
+    assert ck.kind is ResourceKind.Container && ck.id == "cid-1"
+    assert resource_id(cr) == "cid-1"
+    assert resource_name(cr) == "web-app"
+    assert resource_state(cr) == "running"
+    assert resource_meta(cr).contains("nginx") && resource_meta(cr).contains("8080->80/tcp")
+
+    let ir = Resource.Image { value: Image { Id: "sha256:img", Reference: "docker.io/library/alpine:latest", Size: 10485760u64, InUse: true } }
+    let ik = resource_key(ir)
+    assert ik.kind is ResourceKind.Image && ik.id == "sha256:img"
+    assert resource_name(ir) == "docker.io/library/alpine:latest"
+    assert resource_state(ir) == "in-use"
+    assert resource_meta(ir).contains("10 MB") && resource_meta(ir).contains("sha256:img")
+
+    let pr = Resource.Pod { value: Pod { Id: "pod-1", Name: "webpod", State: "running", Status: "Running", Containers: 2u64, Networks: "podman" } }
+    let pk = resource_key(pr)
+    assert pk.kind is ResourceKind.Pod && pk.id == "pod-1"
+    assert resource_name(pr) == "webpod"
+    assert resource_state(pr) == "running"
+    assert resource_meta(pr).contains("2 containers") && resource_meta(pr).contains("podman")
+
+    let vr = Resource.Volume { value: Volume { Name: "data", Driver: "local", Mountpoint: "/data", InUse: true } }
+    let vk = resource_key(vr)
+    assert vk.kind is ResourceKind.Volume && vk.id == "data"
+    assert resource_id(vr) == "data"
+    assert resource_state(vr) == "in-use"
+    assert resource_meta(vr).contains("local") && resource_meta(vr).contains("/data")
+
+    let nr = Resource.Network { value: Network { Id: "net-1", Name: "podman", Driver: "bridge", Subnet: "10.88.0.0/16" } }
+    let nk = resource_key(nr)
+    assert nk.kind is ResourceKind.Network && nk.id == "podman"
+    assert resource_id(nr) == "podman"
+    assert resource_name(nr) == "podman"
+    assert resource_state(nr) == "available"
+    assert resource_meta(nr).contains("bridge") && resource_meta(nr).contains("net-1")
+}
+
+test "pending actions and reconciliation key on kind plus id" {
+    let p = PendingAction {
+        key: ResourceKey { kind: ResourceKind.Image, id: "shared-id" }
+        verb: ActionVerb.Pull
+        progress: "Pulling alpine…"
+        cancellable: true
+    }
+    assert !p.progress.is_empty()
+    assert p.cancellable
+    assert active_pending_verb(Option.Some(p), ResourceKey { kind: ResourceKind.Image, id: "shared-id" }) is .Some(ActionVerb.Pull)
+    let p2 = PendingAction { key: ResourceKey { kind: ResourceKind.Image, id: "shared-id" }, verb: ActionVerb.Pull, progress: "Pulling alpine…", cancellable: true }
+    assert active_pending_verb(Option.Some(p2), ResourceKey { kind: ResourceKind.Pod, id: "shared-id" }) is .None
+    let p3 = PendingAction { key: ResourceKey { kind: ResourceKind.Image, id: "shared-id" }, verb: ActionVerb.Pull, progress: "Pulling alpine…", cancellable: true }
+    assert active_pending_verb(Option.Some(p3), ResourceKey { kind: ResourceKind.Image, id: "other" }) is .None
+    let pod_spec = test_spec_or_default(ResourceKind.Pod, ActionVerb.Remove)
+    let resources: Vec<Resource> = Vec.new()
+    let pod = Resource.Pod { value: Pod { Id: "pod-1", Name: "webpod", State: "running", Status: "Running", Containers: 1u64, Networks: "" } }
+    resources.push(pod)
+    let containers: Vec<Container> = Vec.new()
+    assert resource_exists_in(containers, resources, ResourceKey { kind: ResourceKind.Pod, id: "pod-1" })
+    assert !resource_exists_in(containers, resources, ResourceKey { kind: ResourceKind.Pod, id: "missing" })
+    assert !resource_exists_in(containers, resources, ResourceKey { kind: ResourceKind.Volume, id: "pod-1" })
+    assert pod_spec.precondition == Precondition.InUse { policy: InUsePolicy.Cascade }
+}
+
+test "drift detection reports removed present and wrong expected state" {
+    let remove_drift = action_drift_message(ResourceKind.Image, ActionVerb.Remove, "alpine", Option.Some("unused"))
+    match remove_drift {
+        .Some(msg) => assert msg.contains("still listed")
+        .None => assert false
+    }
+    assert action_drift_message(ResourceKind.Image, ActionVerb.Remove, "alpine", Option.None) is .None
+
+    assert action_drift_message(ResourceKind.Container, ActionVerb.Start, "web", Option.Some("running")) is .None
+    let start_drift = action_drift_message(ResourceKind.Container, ActionVerb.Start, "web", Option.Some("exited"))
+    match start_drift {
+        .Some(msg) => assert msg.contains("did not take effect") && msg.contains("exited")
+        .None => assert false
+    }
+    let missing_drift = action_drift_message(ResourceKind.Container, ActionVerb.Start, "web", Option.None)
+    match missing_drift {
+        .Some(msg) => assert msg.contains("no longer listed")
+        .None => assert false
+    }
+    assert action_drift_message(ResourceKind.Container, ActionVerb.Stop, "web", Option.Some("exited")) is .None
+    let stop_drift = action_drift_message(ResourceKind.Container, ActionVerb.Stop, "web", Option.Some("running"))
+    match stop_drift {
+        .Some(msg) => assert msg.contains("still running")
+        .None => assert false
+    }
+    assert action_drift_message(ResourceKind.Pod, ActionVerb.Restart, "webpod", Option.Some("Running")) is .None
+    let pod_drift = action_drift_message(ResourceKind.Pod, ActionVerb.Restart, "webpod", Option.Some("Stopped"))
+    match pod_drift {
+        .Some(msg) => assert msg.contains("did not take effect")
+        .None => assert false
+    }
+    assert action_drift_message(ResourceKind.Image, ActionVerb.Pull, "alpine", Option.None) is .None
+}
+
+test "action outcomes preserve real podman failure text" {
+    let ok = std.sys.Output { status: std.sys.Exit.Code { code: 0u8 }, stdout: "", stderr: "" }
+    assert action_outcome_from_output(ok) is ActionOutcome.Completed
+    let failed = std.sys.Output { status: std.sys.Exit.Code { code: 125u8 }, stdout: "", stderr: "Error: image is in use by container abc\n" }
+    match action_outcome_from_output(failed) {
+        ActionOutcome.Failed { message } => assert message == "Error: image is in use by container abc"
+        _ => assert false
+    }
+    let stdout_failed = std.sys.Output { status: std.sys.Exit.Code { code: 1u8 }, stdout: "first\nlast useful line\n\n", stderr: "" }
+    match action_outcome_from_output(stdout_failed) {
+        ActionOutcome.Failed { message } => assert message == "last useful line"
+        _ => assert false
+    }
+    let missing: std.Result<std.sys.Output, std.sys.IoError> = .Err(std.sys.IoError { kind: std.sys.IoKind.NotFound, path: "podman" })
+    match action_outcome_from_result(missing) {
+        ActionOutcome.Failed { message } => assert message.contains("not installed") || message.contains("PATH")
+        _ => assert false
+    }
+}
+
+test "action outcome reconciliation clears pending on failure and surfaces podman text" {
+    let s = AppState {}
+    let containers: Vec<Container> = Vec.new()
+    s.state = UiState.Running { containers }
+    let key = ResourceKey { kind: ResourceKind.Volume, id: "data" }
+    s.pending = Option.Some(PendingAction { key: key.clone(), verb: ActionVerb.Remove })
+    apply_action_outcome(mut s, key, ActionVerb.Remove, "data", ActionOutcome.Failed { message: "Error: volume data is in use by container abc" })
+    assert s.pending is .None
+    assert s.action_error == "Error: volume data is in use by container abc"
+    assert s.last_action == ""
+    cleanup_state(move s)
+}
+
+test "pull labels use consistent verb optimistic event and done wording" {
+    assert action_verb_label(ActionVerb.Pull) == "Pull"
+    assert optimistic_verb_label(ActionVerb.Pull) == "pulling"
+    assert optimistic_action_label(ActionVerb.Pull) == "Pulling…"
+    assert event_verb_label(ActionVerb.Pull) == "pull"
+    assert action_done_label(ActionVerb.Pull) == "pulled"
+    assert action_verb_key(ActionVerb.Pull) == "pull"
+}
