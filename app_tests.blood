@@ -536,6 +536,14 @@ test "kind verbs derive from the action matrix" {
     let network = kind_verbs(ResourceKind.Network)
     assert network.len() == 1u64
     assert network[0u64] is ActionVerb.Remove
+    let image_toolbar = toolbar_verbs(ResourceKind.Image)
+    assert image_toolbar.len() == 1u64
+    assert image_toolbar[0u64] is ActionVerb.Pull
+    assert toolbar_verbs(ResourceKind.Pod).is_empty()
+    assert toolbar_verbs(ResourceKind.Volume).is_empty()
+    assert toolbar_verbs(ResourceKind.Network).is_empty()
+    assert resource_kind_label(ResourceKind.Image) == "image"
+    assert resource_kind_label(ResourceKind.Pod) == "pod"
 }
 
 test "state guards keep container behavior and normalize pod states across images volumes networks" {
@@ -787,6 +795,14 @@ test "pending actions and reconciliation key on kind plus id" {
     assert !resource_exists_in(containers, resources, ResourceKey { kind: ResourceKind.Pod, id: "missing" })
     assert !resource_exists_in(containers, resources, ResourceKey { kind: ResourceKind.Volume, id: "pod-1" })
     assert pod_spec.precondition == Precondition.InUse { policy: InUsePolicy.Cascade }
+}
+
+test "section kinds map to resource kinds for reconciliation" {
+    assert section_kind(Section.Containers) is ResourceKind.Container
+    assert section_kind(Section.Images) is ResourceKind.Image
+    assert section_kind(Section.Pods) is ResourceKind.Pod
+    assert section_kind(Section.Volumes) is ResourceKind.Volume
+    assert section_kind(Section.Networks) is ResourceKind.Network
 }
 
 test "drift detection reports removed present and wrong expected state" {

@@ -660,7 +660,12 @@ fn palette_command_msg(cmd: PaletteCommand) -> Msg {
 fn palette_commands(s: AppState) -> Vec<PaletteCommand> {
     let out: Vec<PaletteCommand> = Vec.new()
     out.push(PaletteCommand { kind: PaletteKind.Action, label: "Refresh", id: "", name: "", action: PaletteAction.Refresh })
-    out.push(PaletteCommand { kind: PaletteKind.Action, label: "Pull image", id: "", name: "", action: PaletteAction.PullImage })
+    let image_kind: ResourceKind = ResourceKind.Image
+    for verb in toolbar_verbs(image_kind) {
+        if verb is ActionVerb.Pull {
+            out.push(PaletteCommand { kind: PaletteKind.Action, label: "${action_verb_label(verb)} ${resource_kind_label(image_kind)}", id: "", name: "", action: PaletteAction.PullImage })
+        }
+    }
     out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Containers", id: "", name: "", action: PaletteAction.Section { section: Section.Containers } })
     out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Images", id: "", name: "", action: PaletteAction.Section { section: Section.Images } })
     out.push(PaletteCommand { kind: PaletteKind.Section, label: "Go to Pods", id: "", name: "", action: PaletteAction.Section { section: Section.Pods } })

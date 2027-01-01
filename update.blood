@@ -34,8 +34,15 @@ fn apply_action_outcome(mut s: AppState, key: ResourceKey, verb: ActionVerb, nam
     s.pending = Option.None
     match move outcome {
         ActionOutcome.Completed => {
-            let after_state: Option<str> = resource_state_by_key(s, key)
-            match action_drift_message(key.kind, verb, name, after_state) {
+            let running: bool = s.state is UiState.Running { .. }
+            let observed: bool = running && (key.kind is ResourceKind.Container || section_kind(s.section) == key.kind)
+            let drift: Option<str> = if observed {
+                let after_state: Option<str> = resource_state_by_key(s, key)
+                action_drift_message(key.kind, verb, name, after_state)
+            } else {
+                Option.None
+            }
+            match drift {
                 .Some(msg) => {
                     s.action_error = msg
                     s.last_action = ""

@@ -2400,6 +2400,18 @@ test "action finish reconciles fresh list and reports drift without stuck pendin
             assert start_state.last_action == ""
             assert start_state.action_error.contains("did not take effect")
             cleanup_state(move start_state)
+
+            let switched = AppState {}
+            switched.state = UiState.Running { containers: Vec.new<Container>() }
+            switched.section = Section.Images
+            let pod_key = ResourceKey { kind: ResourceKind.Pod, id: "pod-1" }
+            switched.pending = Option.Some(PendingAction { key: pod_key.clone(), verb: ActionVerb.Start })
+            let cmds3 = ui.Cmds.new<Msg>()
+            on(mut switched, Msg.ActionFinish { key: pod_key, verb: ActionVerb.Start }, mut cmds3)
+            assert switched.pending is .None
+            assert switched.last_action == "started"
+            assert switched.action_error == ""
+            cleanup_state(move switched)
         }
     }
 }

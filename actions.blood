@@ -74,6 +74,27 @@ pub fn kind_verbs(kind: ResourceKind) -> Vec<ActionVerb> {
     out
 }
 
+pub fn resource_kind_label(kind: ResourceKind) -> str {
+    match kind {
+        ResourceKind.Container => "container"
+        ResourceKind.Image => "image"
+        ResourceKind.Pod => "pod"
+        ResourceKind.Volume => "volume"
+        ResourceKind.Network => "network"
+    }
+}
+
+pub fn toolbar_verbs(kind: ResourceKind) -> Vec<ActionVerb> {
+    let out: Vec<ActionVerb> = Vec.new()
+    for verb in kind_verbs(kind) {
+        match action_spec(kind, verb) {
+            .Some(spec) => if spec.execution is Execution.LongRunning { out.push(verb) }
+            .None => {}
+        }
+    }
+    out
+}
+
 fn normalize_state(state: str) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     for i in 0..state.len() {

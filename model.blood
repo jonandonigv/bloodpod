@@ -270,6 +270,16 @@ pub fn section_key(section: Section) -> str {
     }
 }
 
+pub fn section_kind(section: Section) -> ResourceKind {
+    match section {
+        Section.Containers => ResourceKind.Container
+        Section.Images => ResourceKind.Image
+        Section.Pods => ResourceKind.Pod
+        Section.Volumes => ResourceKind.Volume
+        Section.Networks => ResourceKind.Network
+    }
+}
+
 pub fn inspector_tab_index(tab: InspectorTab) -> u64 {
     match tab {
         InspectorTab.Details => 0u64

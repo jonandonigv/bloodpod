@@ -522,8 +522,11 @@ fn draw_section_toolbar(s: AppState, section: Section, t: DesignTokens, anim: ui
     v.col("section_toolbar", ui.Box { h: .Hug, w: .Fill, gap: SPACE_4 }, |mut v| {
         v.row("section_toolbar_actions", ui.Box { h: .Fixed { pt: 26.0 }, w: .Fill, gap: SPACE_8, align: .Center }, |mut v| {
             draw_button(mut v, "section_refresh", "Refresh", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true }, t, anim, Msg.Refresh)
-            if section is Section.Images {
-                draw_button(mut v, "pull_image", "Pull image", ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true, disabled: any_pending }, t, anim, Msg.PullOpen)
+            let section_actions: Vec<ActionVerb> = toolbar_verbs(section_kind(section))
+            for verb in section_actions {
+                if verb is ActionVerb.Pull {
+                    draw_button(mut v, "pull_image", action_verb_label(verb), ButtonSpec { kind: ui.kit.ButtonKind.Secondary, small: true, disabled: any_pending }, t, anim, Msg.PullOpen)
+                }
             }
             let meta_st = v.style(ui.Style { font: ui.Font.sized(TYPE_SM, ui.FACE_REGULAR), color: .Some(t.muted) })
             if s.refreshing {
