@@ -3,6 +3,24 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- Resource lifecycle (#27): typed `Image`, `Pod`, `Volume`, and `Network` domain models in a discriminated `Resource` union keyed by `(ResourceKind, id)`, with typed Podman JSON boundary parsers and loaders for active non-container sections.
+- Single resource-verb action matrix (`actions.blood`) covering `kind × verb × state guard`, in-use precondition policy (cascade, block, force), execution mode, failure surface, destructive flag, Podman argument builder, and confirmation title/detail helpers for containers, images, pods, volumes, and networks.
+- Pod Start/Stop/Restart/Remove, Image Pull/Remove, Volume Remove, and Network Remove actions with policy-specific confirmation copy and optimistic row pending state.
+- Long-running image Pull worker (`pull.blood`) streaming nonempty stdout/stderr progress lines, aborting the child on cancel or quit, with pull dialog, progress row, cancel action, and failure/success reconciliation.
+- Generic action confirmation dialog and resource row menus driven by the action matrix; Images toolbar and empty state expose Pull image.
+- Action reconciliation against fresh lists after every action: failures show real Podman stderr/last stdout, and drifted results (resource still present after Remove or unexpected state after Start/Stop/Restart) roll back optimistic state and show a clear drift message.
+- Tests for the action matrix, guards, action args, JSON parsing shapes, resource helpers, confirmation text, palette resource commands, pull progress/cancel transitions, shim-podman pull streaming and cancellation, drift/failure reconciliation, and non-container resource rendering.
+
+### Changed
+- `PendingAction` is keyed by `ResourceKey` and records progress/cancellable state; `Mode.ConfirmRemove` became generic `Mode.ConfirmAction` plus `Mode.PullImage`; `Overlay.RowMenu` carries a `ResourceKey`.
+- Palette command actions carry `ResourceKey`, add `PaletteKind.Resource` and `PaletteAction.PullImage`, and include resource lifecycle commands for the active non-container section plus a global Pull image command.
+- Non-container sections render typed resource rows, headers with counts/badges, toolbars, empty states, and row menus; `AppState.resources` replaces `section_text`, and refresh reloads containers plus the active section.
+- Container row, inspector, menu, confirmation, and update routing moved to generic action messages while keeping the Containers workspace visually unchanged.
+- Palette visual baseline updated for the added Pull image command; other baselines unchanged.
+
 ## [0.2.5] - 2026-12-29
 
 ### Added
