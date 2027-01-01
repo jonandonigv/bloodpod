@@ -22,7 +22,7 @@ fn perform_action_with(prefix: [str], key: ResourceKey, verb: ActionVerb) -> Act
             let args: Vec<str> = action_args(key, verb, spec)
             action_outcome_from_result(run_status_capture(prefix, args))
         }
-        .None => ActionOutcome.Failed { message: "Unsupported action for ${key.id}" }
+        .None => ActionOutcome.Failed { message: "Unsupported action ${event_verb_label(verb)} for ${key.id}" }
     }
 }
 
