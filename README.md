@@ -69,9 +69,7 @@ Run the full local gate with `scripts/verify.sh` (it runs `blood check`, `blood 
 
 ## Status
 
-0.2.5 is the latest release. It ships the hierarchy-first UI/UX overhaul, the restored visible Exec action, native window chrome clearance, Podman machine start, and the labeled sample container action. See `CHANGELOG.md` and `docs/release-0.2.5.md`.
-
-Unreleased work on `feature/resources-lifecycle` implements #27: typed resource lifecycle actions for images, pods, volumes, and networks, the shared action matrix, and cancellable image Pull with progress. See `CHANGELOG.md`.
+0.2.6 is the latest release. It ships typed lifecycle actions for images, pods, volumes, and networks, the shared action matrix, and cancellable image Pull with progress. See `CHANGELOG.md` and `docs/release-0.2.6.md`.
 
 ## Contributing
 

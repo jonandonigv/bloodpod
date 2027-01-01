@@ -58,10 +58,10 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 ### Nice-to-have
 - **Live resource metrics** (CPU/mem) per container. [Done: 0.2.0] Sources: Podman `stats`, ctop, lazydocker graphs.
 - **Filter and sort containers**. [Done] Rationale: improves usability as counts grow. Source: ctop keybindings.
-- **Image list** (list only). [Done: 0.2.0; typed Pull/Remove in Unreleased #27] Sources: Podman images; Podman Desktop images.
-- **Pods list** (list only). [Done: 0.2.0; typed Start/Stop/Restart/Remove in Unreleased #27] Sources: Podman `pod`.
-- **Volumes/networks list**. [Done: 0.2.0; typed Remove in Unreleased #27] Sources: Podman volume/network.
-- **Resource lifecycle actions and image Pull** (#27). [Done: Unreleased on feature/resources-lifecycle, shared action matrix with in-use policies, cancellable Pull LRO] Rationale: complete management beyond containers; destructive actions need explicit Podman preconditions and fresh-list reconciliation. Sources: Podman `pull`, `rmi`, `pod`, `volume rm`, `network rm`.
+- **Image list** (list only). [Done: 0.2.0; typed Pull/Remove in 0.2.6 #27] Sources: Podman images; Podman Desktop images.
+- **Pods list** (list only). [Done: 0.2.0; typed Start/Stop/Restart/Remove in 0.2.6 #27] Sources: Podman `pod`.
+- **Volumes/networks list**. [Done: 0.2.0; typed Remove in 0.2.6 #27] Sources: Podman volume/network.
+- **Resource lifecycle actions and image Pull** (#27). [Done: 0.2.6, shared action matrix with in-use policies, cancellable Pull LRO] Rationale: complete management beyond containers; destructive actions need explicit Podman preconditions and fresh-list reconciliation. Sources: Podman `pull`, `rmi`, `pod`, `volume rm`, `network rm`.
 - **Exec into container (shell)**. [Done: 0.2.2, embedded PTY exec with shell discovery and text mirror] Rationale: high value, but needs terminal embedding. Sources: Podman `exec`, Podman Desktop terminal, ctop `e`, lazydocker attach.
 - **Persisted filters/sort/config**. [Done: 0.1.1, ~/.bloodpod.conf via std.sys.Host] Rationale: quality-of-life; ctop saves config. Source: ctop `S`.
 - **System tray status** (macOS menu bar item: online/offline dot + running container count, menu with Show bloodpod and Quit). [Done: 0.2.3, AppKit `NSStatusItem` via root-package FFI shim `tray_mac.m`; `pkg/ui` has no tray API] Rationale: quick access; Podman Desktop provides it, but optional for small app. Source: Podman Desktop README.
@@ -78,4 +78,4 @@ Goal: identify features in developer-facing container/Podman tools and decide wh
 
 ## Release status
 
-0.2.5 ships the hierarchy-first UI/UX overhaul, the restored visible Exec action, native window chrome clearance, Podman machine start from the empty state, and the labeled sample container action. The UI overhaul covers theming, reduced motion, contrast, and the Cmd-K command palette; #28 remains open for the rest. Unreleased work on `feature/resources-lifecycle` implements lifecycle actions for images, pods, volumes, and networks plus cancellable image Pull (#27), with typed resource rows, one action matrix, in-use policy confirmations, and fresh-list reconciliation. The deferred items still wait for 0.3.0: Linux StatusNotifierItem tray backend (#24), configurable auto-refresh interval (#25), persisted settings beyond filter/sort (#26), keyboard shortcuts, theming, accessibility, and animations (#28), and the TUI client once terminal capability is available (#29).
+0.2.6 ships typed lifecycle actions for images, pods, volumes, and networks plus cancellable image Pull (#27), with typed resource rows, one action matrix, in-use policy confirmations, and fresh-list reconciliation. The deferred items still wait for 0.3.0: Linux StatusNotifierItem tray backend (#24), configurable auto-refresh interval (#25), persisted settings beyond filter/sort (#26), keyboard shortcuts, theming, accessibility, and animations (#28), and the TUI client once terminal capability is available (#29).
