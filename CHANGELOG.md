@@ -3,7 +3,7 @@
 All notable changes to bloodpod are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.2.6] - 2027-01-01
 
 ### Added
 - Resource lifecycle (#27): typed `Image`, `Pod`, `Volume`, and `Network` domain models in a discriminated `Resource` union keyed by `(ResourceKind, id)`, with typed Podman JSON boundary parsers and loaders for active non-container sections.
@@ -20,6 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Non-container sections render typed resource rows, headers with counts/badges, toolbars, empty states, and row menus; `AppState.resources` replaces `section_text`, and refresh reloads containers plus the active section.
 - Container row, inspector, menu, confirmation, and update routing moved to generic action messages while keeping the Containers workspace visually unchanged.
 - Palette visual baseline updated for the added Pull image command; other baselines unchanged.
+- Package version bumped to 0.2.6; README status, `docs/research/features.md`, and `docs/release-0.2.6.md` updated.
 
 ## [0.2.5] - 2026-12-29
 
